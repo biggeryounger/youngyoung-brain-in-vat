@@ -1,0 +1,9 @@
+#ifndef LV_CONF_H
+#define LV_CONF_H
+
+#define LV_COLOR_FORMAT_DEFAULT LV_COLOR_FORMAT_XRGB8888
+#define LV_USE_LOG 0
+#define LV_BUILD_EXAMPLES 0
+#define LV_BUILD_DEMOS 0
+
+#endif
