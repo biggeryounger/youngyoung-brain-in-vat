@@ -54,4 +54,20 @@ Recording Voice::utterance(Path path, unsigned pauseMs) const {
     return clip;
 }
 
+Recording Voice::utterance(const DialogueLine& line) const {
+    Recording clip;
+    for (unsigned i = 0; i < line.concepts.size(); ++i) {
+        const auto index = line.concepts[i];
+        if (index >= words_.size()) return {};
+        const auto& word = words_[index];
+        if (word.empty()) return {};
+        clip.insert(clip.end(), word.begin(), word.end());
+        if (i + 1 < line.concepts.size()) {
+            const auto pause = i < line.pausesMs.size() ? line.pausesMs[i] : 220u;
+            clip.insert(clip.end(), pause * sampleRate / 1000, 0);
+        }
+    }
+    return clip;
+}
+
 } // namespace vat::desktop

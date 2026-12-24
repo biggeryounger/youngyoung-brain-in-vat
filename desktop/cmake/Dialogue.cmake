@@ -9,13 +9,13 @@ FetchContent_Declare(llama_runner
 )
 FetchContent_MakeAvailable(llama_runner)
 
-set(model_name qwen2.5-0.5b-instruct-q4_k_m.gguf)
+set(model_name Qwen3-0.6B-Q4_K_M.gguf)
 set(VAT_DIALOGUE_MODEL "${CMAKE_BINARY_DIR}/models/${model_name}" CACHE FILEPATH
-    "Qwen2.5-0.5B-Instruct Q4_K_M model")
-set(dialogue_hash 74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db)
+    "Qwen3-0.6B (thinking) Q4_K_M model")
+set(dialogue_hash cd47557a67d7e8f2891d98b5e1dbf2988544569fdf4f1bdb30e92b71aa61b548)
 if(NOT EXISTS "${VAT_DIALOGUE_MODEL}")
     file(DOWNLOAD
-        https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/${model_name}
+        https://huggingface.co/lmstudio-community/Qwen3-0.6B-GGUF/resolve/main/${model_name}
         "${VAT_DIALOGUE_MODEL}.download"
         EXPECTED_HASH SHA256=${dialogue_hash}
         INACTIVITY_TIMEOUT 60

@@ -21,6 +21,7 @@ private:
 };
 
 std::string defaultSavePath();
+std::string defaultDiagnosticsLogPath();
 SaveLoad loadSnapshot(const std::string& path, Snapshot& snapshot);
 bool writeSnapshot(const std::string& path, const Snapshot& snapshot);
 

@@ -56,6 +56,27 @@ if(NOT model_hash STREQUAL VAT_MODEL_HASH)
 endif()
 set_source_files_properties("${VAT_SPEECH_MODEL}" PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
 
+# Noto Sans SC renders the on-screen diagnostics text (OFL, see font/NotoSansSC-OFL.txt).
+set(VAT_FONT_NAME NotoSansSC.ttf)
+set(VAT_FONT "${CMAKE_BINARY_DIR}/models/${VAT_FONT_NAME}" CACHE FILEPATH
+    "Noto Sans SC variable font for the diagnostics panel")
+set(VAT_FONT_HASH a3041811a78c361b1de50f953c805e0244951c21c5bd412f7232ef0d899af0da)
+if(NOT EXISTS "${VAT_FONT}")
+    file(DOWNLOAD
+        "https://github.com/google/fonts/raw/main/ofl/notosanssc/NotoSansSC%5Bwght%5D.ttf"
+        "${VAT_FONT}.download"
+        EXPECTED_HASH SHA256=${VAT_FONT_HASH}
+        INACTIVITY_TIMEOUT 60
+        SHOW_PROGRESS
+    )
+    file(RENAME "${VAT_FONT}.download" "${VAT_FONT}")
+endif()
+file(SHA256 "${VAT_FONT}" font_hash)
+if(NOT font_hash STREQUAL VAT_FONT_HASH)
+    message(FATAL_ERROR "The diagnostics font did not match the expected checksum.")
+endif()
+set_source_files_properties("${VAT_FONT}" PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+
 include(cmake/Sherpa.cmake)
 
 set(VAT_VOICE_ASSETS
@@ -63,8 +84,11 @@ set(VAT_VOICE_ASSETS
     voice/light.wav voice/murmur.wav
 )
 set_source_files_properties(${VAT_VOICE_ASSETS} PROPERTIES MACOSX_PACKAGE_LOCATION Resources/voice)
-add_executable(vat_desktop MACOSX_BUNDLE main.mm save.mm audio.cpp dialogue.cpp recognition.cpp response.cpp tank.cpp
-    keywords.cpp voice.cpp "${VAT_SPEECH_MODEL}" ${VAT_VOICE_ASSETS}
+set(VAT_FONT_LICENSE "${CMAKE_CURRENT_SOURCE_DIR}/font/NotoSansSC-OFL.txt")
+set_source_files_properties("${VAT_FONT_LICENSE}" PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+add_executable(vat_desktop MACOSX_BUNDLE main.mm save.mm audio.cpp dialogue.cpp recognition.cpp
+    response.cpp tank.cpp panel.cpp diagnostics.cpp keywords.cpp voice.cpp
+    "${VAT_SPEECH_MODEL}" "${VAT_FONT}" "${VAT_FONT_LICENSE}" ${VAT_VOICE_ASSETS}
     ${VAT_SHERPA_ASSETS} ${VAT_SHERPA_FRAMEWORKS})
 target_link_libraries(vat_desktop PRIVATE vat_core lvgl::lvgl SDL2::SDL2-static whisper vat_sherpa
     "-framework AVFoundation" "-framework AppKit")
@@ -96,6 +120,12 @@ if(BUILD_TESTING)
     target_include_directories(vat_save_tests PRIVATE .)
     target_link_libraries(vat_save_tests PRIVATE vat_core "-framework Foundation")
     add_test(NAME vat_save_tests COMMAND vat_save_tests)
+
+    add_executable(vat_diagnostics_tests ../tests/desktop_diagnostics_test.cpp diagnostics.cpp)
+    target_compile_features(vat_diagnostics_tests PRIVATE cxx_std_17)
+    set_target_properties(vat_diagnostics_tests PROPERTIES CXX_EXTENSIONS OFF)
+    target_include_directories(vat_diagnostics_tests PRIVATE .)
+    add_test(NAME vat_diagnostics_tests COMMAND vat_diagnostics_tests)
 
     set(speech_fixtures "${PROJECT_SOURCE_DIR}/tests/fixtures/speech")
     add_test(NAME vat_local_recognition_tests COMMAND vat_desktop_speech_tests

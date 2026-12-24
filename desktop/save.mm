@@ -154,6 +154,16 @@ std::string defaultSavePath() {
     return path ? path : "";
 }
 
+std::string defaultDiagnosticsLogPath() {
+    auto* root = [[[NSFileManager defaultManager]
+        URLsForDirectory:NSLibraryDirectory inDomains:NSUserDomainMask] firstObject];
+    auto* logs = [root URLByAppendingPathComponent:@"Logs" isDirectory:YES];
+    auto* directory = [logs URLByAppendingPathComponent:@"Brain in Glass" isDirectory:YES];
+    auto* file = [directory URLByAppendingPathComponent:@"diagnostics.log"];
+    const auto* path = [file fileSystemRepresentation];
+    return path ? path : "";
+}
+
 SaveLoad loadSnapshot(const std::string& path, Snapshot& snapshot) {
     auto* file = fileURL(path);
     if (!file) return SaveLoad::invalid;
