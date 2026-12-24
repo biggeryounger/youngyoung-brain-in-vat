@@ -17,15 +17,20 @@
 
 ## 2. 硬件与资源
 
-| 部件 | 原型选型与连接 |
-| --- | --- |
-| 主板 | ESP32-S3-BOX-3 主机。官方资料列出 16 MB Flash、16 MB PSRAM、320 × 240 SPI 屏、双数字麦克风、扬声器及 USB-C 接口，便于先完成声画闭环。[官方硬件概览](https://github.com/espressif/esp-box/blob/master/docs/hardware_overview/esp32_s3_box_3/hardware_overview_for_box_3.md) |
-| 显示与音频 | 用板级支持包初始化屏幕和音频。屏幕用 RGB565，背光随环境缓变。外壳给麦克风和扬声器分别留孔，实测回声与箱体共振。[ESP32-S3-BOX-3 BSP](https://github.com/espressif/esp-bsp/tree/master/bsp/esp-box-3) |
-| 单键 | 从板载按键中选择一颗映射游戏动作。外壳仅露出一颗游戏键，触屏及其他板载键不参与玩法。外接按键时先核对板级原理图、启动绑带脚和已有外设占用。 |
-| 光照与时间 | P4 增加 I²C 光照传感器，读取值做平滑及阈值滞回。联网校时，完全离线且上电时间未知时以光照判断昼夜。需精确离线时段时增设带后备供电的 RTC。 |
-| 缸体与供电 | USB-C 有线供电。用透明干式外壳搭配屏上液面、气泡和光影模拟缸体，便于桌面长期摆放与维护。 |
+### 已购硬件声明
 
-一帧 320 × 240 RGB565 占 150 KiB。以局部刷新为主，预留两个 20 行的 DMA 条带缓冲，合计 25 KiB。大图块、PCM 与识别模型按组件要求放入 PSRAM 或 Flash，DMA 缓冲与实时栈留在兼容的内部内存。16 kHz、单声道、16 位 PCM 录 4 秒约 125 KiB。分区预留固件、只读模型与音节、独立养成存档。锁定 BSP、ESP-IDF 与 ESP-SR 版本后，用实际编译产物和板上堆水位确定分区容量、并发上限及升级空间。[ESP-IDF LCD 驱动](https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/api-reference/peripherals/lcd.html)
+采购截图显示下列两件硬件已购买，尚未核对实物丝印或上电测试。P1 以这套开发板和独立屏幕为目标。
+
+| 已购硬件 | 数量 | 已知规格与待核对项 |
+| --- | --- | --- |
+| ESP32-S3 N16R8 开发板 | 1 | 按 N16R8 规格规划 **16 MB Flash、8 MB PSRAM**。收货后核对模组丝印、板卡版本、GPIO 引出和 USB 烧录方式，再以启动日志验证容量及 PSRAM 配置。官方资料用于核对模组规格，商品截图不足以确认板卡等同于官方 DevKitC-1。[Espressif N16R8 规格](https://documentation.espressif.com/esp-dev-kits/en/latest/esp32s3/esp-dev-kits-en-master-esp32s3.pdf#page=9) |
+| 1.54 英寸 TFT 显示模组 | 1 | 订单注明随附软排线。控制芯片、物理分辨率、接口、引脚顺序、电平及背光供电待商家规格或实物丝印确认。核对完毕后选择 `esp_lcd` 面板驱动，并记录接线表、方向、颜色顺序与刷新结果。 |
+
+### 其余外设与资源预算
+
+- **麦克风和回放**：截图未提供音频器件规格。实机语音需要明确可用的麦克风及扬声器与功放方案，再按数据手册确定 I²S 或其他接口与 GPIO。上板验收包含收音、回放和扬声器串音。
+- **交互与环境**：按实物原理图确认可用 GPIO，再确定实体按键、背光和 I²C 光照传感器的接法。以 USB 有线供电和透明干式外壳为原型方案。时间未知时可用光照判断昼夜，精确离线时段需要 RTC 或其他可靠的时间来源。
+- **预算**：以 16 MB Flash / 8 MB PSRAM 重新核算固件、语音识别模型、音节、图片与存档。物理屏幕每帧 RGB565 占用为宽 × 高 × 2 字节，分辨率确认后再计算 DMA 条带缓冲。16 kHz 单声道 16 位 PCM 录 4 秒约 125 KiB。以实测堆水位确认采集、播放和刷新能否并发。[ESP-IDF LCD 驱动](https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/api-reference/peripherals/lcd.html)
 
 ## 3. 离线玩法
 
@@ -90,7 +95,7 @@ ESP-SR 的 MultiNet 已核实支持 ESP32-S3 上的离线中文命令词识别�
 
 | 来源 | 已核实与借鉴 |
 | --- | --- |
-| [Espressif ESP-BOX-3 硬件概览](https://github.com/espressif/esp-box/blob/master/docs/hardware_overview/esp32_s3_box_3/hardware_overview_for_box_3.md) | 用官方集成声画硬件缩短原型接线，沿用板级驱动边界。 |
+| [Espressif ESP-BOX-3 硬件概览](https://github.com/espressif/esp-box/blob/master/docs/hardware_overview/esp32_s3_box_3/hardware_overview_for_box_3.md) | 参考官方音频与显示的驱动分层。已购板卡和独立屏幕按各自规格适配。 |
 | [Espressif ESP-SR](https://github.com/espressif/esp-sr) | 借鉴音频前端与本地中文命令识别的结构，应用于短语入口和矫正窗口。 |
 | [小智 ESP32 固件结构](https://github.com/78/xiaozhi-esp32/blob/main/AGENTS.md) 与 [WebSocket 协议](https://github.com/78/xiaozhi-esp32/blob/main/docs/websocket.md) | 借鉴应用事件循环、传输层、屏幕和灯效的分层，以及 WebSocket 控制消息的版本化做法。本项目的设备在线链路只承载状态、受限文本和按键请求。 |
 | [OpenAI Codex App Server](https://github.com/openai/codex/blob/main/codex-rs/app-server/README.md) | 参考运行事项、流式数据和审批通知，建立电脑桥接端的事件映射。Desktop 原窗口集成能力仍需验证。 |
@@ -106,12 +111,12 @@ ESP-SR 的 MultiNet 已核实支持 ESP32-S3 上的离线中文命令词识别�
 | 真实录音与回放 | 复用 LVGL 官方 PC 模板的窗口和构建配置，通过 SDL2 音频接口采集真实麦克风 PCM 并回放。 [LVGL 官方模板](https://github.com/lvgl/lv_port_pc_vscode) · [SDL2 录音与回放接口](https://wiki.libsdl.org/SDL2/SDL_OpenAudioDevice) | 在目标 Mac 验证权限、PCM 格式和播放设备，断网复测，录音只短时留在内存。 |
 | 阶段 1 机械音 | 直接处理玩家刚录下的 PCM，保留原词和顺序，在自然停顿处分段排程，加入可调的轻度滤波。 | 两端采用相同的复述规则。实际试听三类短句，确认失真后的词仍听得清。播放时暂停输入处理，避免把自身声音重复收进去。 |
 | 电脑端概念抽取与语音矫正 | 首选评估 `sherpa-onnx` 的离线中文关键词识别和语音活动检测。用关键词识别处理肯定、否定以及确认后的语音指令。若同一意象换句式后识别覆盖不足，再评估同一项目的中文流式识别，从内部转写结果抽取意象。玩家仍直接说话。 [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) · [中文关键词模型](https://k2-fsa.github.io/sherpa/onnx/kws/pretrained_models/index.html) · [中文流式模型](https://k2-fsa.github.io/sherpa/onnx/pretrained_models/online-ctc/zipformer-ctc-models.html) | 当前电脑未实测。用真实录音检查短词漏报、普通话句内误触发和否定词优先匹配。代码与模型分别核实许可，未确认的模型权重不纳入交付。 |
-| ESP32 音频适配 | 硬件阶段复用 ESP-BOX BSP 的音频外设和 ESP-SR 的 AFE、MultiNet，再把设备端录音与电脑端共用的交互状态机接起来。MultiNet 用于有限中文命令词。 [ESP-BOX-3 BSP](https://github.com/espressif/esp-bsp/tree/master/bsp/esp-box-3) · [ESP-SR AFE](https://github.com/espressif/esp-sr/blob/master/docs/en/audio_front_end/README.rst) · [MultiNet](https://github.com/espressif/esp-sr/blob/master/docs/zh_CN/speech_command_recognition/README.rst) | 需在目标板核对 BSP、音频前端和识别模型能否一起运行。自由短句识别及中文语音效果仍需单独验证。 |
+| ESP32 音频适配 | 硬件阶段确认所用音频器件后，复用 ESP-IDF 音频外设驱动与 ESP-SR 的 AFE、MultiNet，再把设备端录音与电脑端共用的交互状态机接起来。MultiNet 用于有限中文命令词。 [ESP-IDF I²S](https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/api-reference/peripherals/i2s.html) · [ESP-SR AFE](https://github.com/espressif/esp-sr/blob/master/docs/en/audio_front_end/README.rst) · [MultiNet](https://github.com/espressif/esp-sr/blob/master/docs/zh_CN/speech_command_recognition/README.rst) | 需在已购开发板核对外设驱动、音频前端和识别模型能否一起运行。自由短句识别及中文语音效果仍需单独验证。 |
 | 生命感与阶段 3 | 借鉴 Pocket Tank 的低频决策、持续渲染及持久化分层。阶段 3 可试用闭词表决定联想路径和句式，再由本项目调度已具备的发声素材。 [Pocket Tank 架构](https://github.com/mediacutlet/pocket-tank#how-its-put-together) · [许可说明](https://github.com/mediacutlet/pocket-tank#license) | 当前上游主分支声明非商业许可。借鉴架构，复用代码、模型和素材前核对具体版本许可。上游经验无法验证本项目的中文识别或端到端语音延迟。 |
 
 ### P0 原生桌面模拟器
 
-优先验证 [LVGL 官方桌面模拟器模板](https://github.com/lvgl/lv_port_pc_vscode)。模板在 macOS 使用 SDL2，提供桌面窗口、显示驱动和构建配置。将缸体界面设为 320 × 240 逻辑分辨率，可在电脑端放大显示。用 SDL2 接入真实麦克风和扬声器；录音回合、机械复述和玩法规则由本项目接入模板。
+优先验证 [LVGL 官方桌面模拟器模板](https://github.com/lvgl/lv_port_pc_vscode)。模板在 macOS 使用 SDL2，提供桌面窗口、显示驱动和构建配置。暂用可配置的 320 × 240 逻辑画布，可在电脑端放大显示。实机分辨率核实后再调整布局。用 SDL2 接入真实麦克风和扬声器；录音回合、机械复述和玩法规则由本项目接入模板。
 
 借鉴 [Pocket Tank 桌面模拟器](https://github.com/mediacutlet/pocket-tank#try-it-pc-simulator) 的共用核心架构。Pocket Tank 用 SDL3，LVGL 官方模板当前用 SDL2。先测试模板；若模板不满足目标平台或界面复用要求，再评估直接用 SDL3 构建桌面外壳。ESP32 端验证可复用的 LVGL 界面和 C++ 核心，由板级显示和音频驱动接管外设。QEMU 可用于固件启动和日志检查，真实语音与界面验收分别在电脑和实机完成。 [Espressif QEMU](https://docs.espressif.com/projects/esp-idf/en/latest/esp32s3/api-guides/tools/qemu.html) · [Pocket Tank 的 QEMU 用法](https://github.com/mediacutlet/pocket-tank#try-it-firmware-in-qemu)
 
@@ -121,7 +126,7 @@ ESP-SR 的 MultiNet 已核实支持 ESP32-S3 上的离线中文命令词识别�
 
 | 能力 | 电脑端 | ESP32-S3 端 |
 | --- | --- | --- |
-| 阶段 1 机械复述 | SDL2 采集麦克风 PCM，按复述规则调度播放 | BSP 音频驱动采集 PCM，按相同的停顿、播放顺序和轻度滤波规则输出到扬声器 |
+| 阶段 1 机械复述 | SDL2 采集麦克风 PCM，按复述规则调度播放 | 按实物外设配置 ESP-IDF 音频驱动采集 PCM，按相同的停顿、播放顺序和轻度滤波规则输出到扬声器 |
 | 阶段 2 和矫正 | 本地中文识别输出意象候选或矫正词 | ESP-SR AFE 与 MultiNet 输出有限中文短语 ID，映射到同一套意象和矫正事件 |
 | 三属性、成长与昼夜 | 共用核心，读取电脑时钟和本地存档 | 共用核心，读取板上时钟与光照和 NVS 存档 |
 | 缸体表现 | LVGL 桌面模拟器渲染脑体、液面和状态提示 | LCD 渲染对应画面，保留可辨认的视觉反馈和时间节奏 |
