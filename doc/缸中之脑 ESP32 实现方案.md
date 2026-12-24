@@ -103,24 +103,30 @@ ESP-SR 的 MultiNet 已核实支持 ESP32-S3 上的离线中文命令词识别�
 
 | 环节 | 首选复用与借鉴点 | 验证边界 |
 | --- | --- | --- |
-| 真实录音与回放 | 用浏览器 `getUserMedia` 和 `MediaRecorder` 采集短片段。复用 MDN Web Dictaphone 的权限、录音片段和回放流程。MDN 的旧独立仓库已经归档，可按教程去 `dom-examples` 查示例。播放器用 Web Audio 的 `AudioBufferSourceNode` 对已有录音片段排程。 [MDN 录音教程](https://developer.mozilla.org/en-US/docs/Web/API/MediaStream_Recording_API/Using_the_MediaStream_Recording_API) · [Web Audio 排程](https://developer.mozilla.org/en-US/docs/Web/API/AudioBufferSourceNode/start) | 优先在当前电脑的本机地址测试权限、录音格式与解码。所有页面和依赖需由本机提供，断网实测，录音只短时留在内存。 |
-| 阶段 1 机械音 | 直接处理玩家刚录下的声音。保留原词和顺序，在自然停顿处分段排程，加入可调的轻度滤波。若仍缺机械感，再评估 Tone.js 的现成 BitCrusher，避免自行写失真算法。 [Tone.js BitCrusher](https://github.com/Tonejs/Tone.js/blob/dev/Tone/effect/BitCrusher.ts) · [MIT 许可](https://github.com/Tonejs/Tone.js/blob/dev/LICENSE.md) | 阶段 1 不需要语音转写、语音合成或语言模型。实际试听三类短句，确认失真后的词仍听得清。播放时暂停输入处理，避免脑把自己的声音重复收进去。 |
+| 真实录音与回放 | 复用 LVGL 官方 PC 模板的窗口和构建配置，通过 SDL2 音频接口采集真实麦克风 PCM 并回放。 [LVGL 官方模板](https://github.com/lvgl/lv_port_pc_vscode) · [SDL2 录音与回放接口](https://wiki.libsdl.org/SDL2/SDL_OpenAudioDevice) | 在目标 Mac 验证权限、PCM 格式和播放设备，断网复测，录音只短时留在内存。 |
+| 阶段 1 机械音 | 直接处理玩家刚录下的 PCM，保留原词和顺序，在自然停顿处分段排程，加入可调的轻度滤波。 | 两端采用相同的复述规则。实际试听三类短句，确认失真后的词仍听得清。播放时暂停输入处理，避免把自身声音重复收进去。 |
 | 电脑端概念抽取与语音矫正 | 首选评估 `sherpa-onnx` 的离线中文关键词识别和语音活动检测。用关键词识别处理肯定、否定以及确认后的语音指令。若同一意象换句式后识别覆盖不足，再评估同一项目的中文流式识别，从内部转写结果抽取意象。玩家仍直接说话。 [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) · [中文关键词模型](https://k2-fsa.github.io/sherpa/onnx/kws/pretrained_models/index.html) · [中文流式模型](https://k2-fsa.github.io/sherpa/onnx/pretrained_models/online-ctc/zipformer-ctc-models.html) | 当前电脑未实测。用真实录音检查短词漏报、普通话句内误触发和否定词优先匹配。代码与模型分别核实许可，未确认的模型权重不纳入交付。 |
 | ESP32 音频适配 | 硬件阶段复用 ESP-BOX BSP 的音频外设和 ESP-SR 的 AFE、MultiNet，再把设备端录音与电脑端共用的交互状态机接起来。MultiNet 用于有限中文命令词。 [ESP-BOX-3 BSP](https://github.com/espressif/esp-bsp/tree/master/bsp/esp-box-3) · [ESP-SR AFE](https://github.com/espressif/esp-sr/blob/master/docs/en/audio_front_end/README.rst) · [MultiNet](https://github.com/espressif/esp-sr/blob/master/docs/zh_CN/speech_command_recognition/README.rst) | 需在目标板核对 BSP、音频前端和识别模型能否一起运行。自由短句识别及中文语音效果仍需单独验证。 |
 | 生命感与阶段 3 | 借鉴 Pocket Tank 的低频决策、持续渲染及持久化分层。阶段 3 可试用闭词表决定联想路径和句式，再由本项目调度已具备的发声素材。 [Pocket Tank 架构](https://github.com/mediacutlet/pocket-tank#how-its-put-together) · [许可说明](https://github.com/mediacutlet/pocket-tank#license) | 当前上游主分支声明非商业许可。借鉴架构，复用代码、模型和素材前核对具体版本许可。上游经验无法验证本项目的中文识别或端到端语音延迟。 |
 
+### P0 原生桌面模拟器
+
+优先验证 [LVGL 官方桌面模拟器模板](https://github.com/lvgl/lv_port_pc_vscode)。模板在 macOS 使用 SDL2，提供桌面窗口、显示驱动和构建配置。将缸体界面设为 320 × 240 逻辑分辨率，可在电脑端放大显示。用 SDL2 接入真实麦克风和扬声器；录音回合、机械复述和玩法规则由本项目接入模板。
+
+借鉴 [Pocket Tank 桌面模拟器](https://github.com/mediacutlet/pocket-tank#try-it-pc-simulator) 的共用核心架构。Pocket Tank 用 SDL3，LVGL 官方模板当前用 SDL2。先测试模板；若模板不满足目标平台或界面复用要求，再评估直接用 SDL3 构建桌面外壳。ESP32 端验证可复用的 LVGL 界面和 C++ 核心，由板级显示和音频驱动接管外设。QEMU 可用于固件启动和日志检查，真实语音与界面验收分别在电脑和实机完成。 [Espressif QEMU](https://docs.espressif.com/projects/esp-idf/en/latest/esp32s3/api-guides/tools/qemu.html) · [Pocket Tank 的 QEMU 用法](https://github.com/mediacutlet/pocket-tank#try-it-firmware-in-qemu)
+
 ### 电脑与 ESP32 的共用核心
 
-同一套离线玩法必须能在电脑和 ESP32-S3 上运行。建议用可移植的 C++ 实现共用核心，电脑端可编译成本地模块或 WebAssembly，ESP32 端由 ESP-IDF 编译。核心统一处理刺激、联想、矫正、三属性、双层成长、昼夜规则与存档数据格式，由平台提供时钟、随机种子、存储和输入事件。识别器、音频设备和绘图均通过平台适配接入。电脑端的原型界面可以先迭代，核心规则和数据格式从首版起保持可移植。
+同一套离线玩法必须能在电脑和 ESP32-S3 上运行。建议用可移植的 C++ 实现共用核心，电脑端编译为桌面模拟器的本地模块，ESP32 端由 ESP-IDF 编译。核心统一处理刺激、联想、矫正、三属性、双层成长、昼夜规则与存档数据格式，由平台提供时钟、随机种子、存储和输入事件。识别器、音频设备和绘图均通过平台适配接入。电脑端的原型界面可以先迭代，核心规则和数据格式从首版起保持可移植。
 
 | 能力 | 电脑端 | ESP32-S3 端 |
 | --- | --- | --- |
-| 阶段 1 机械复述 | 本地麦克风录音，Web Audio 调度录音片段和滤波 | BSP 音频驱动采集 PCM，按相同的停顿、播放顺序和轻度滤波规则输出到扬声器 |
+| 阶段 1 机械复述 | SDL2 采集麦克风 PCM，按复述规则调度播放 | BSP 音频驱动采集 PCM，按相同的停顿、播放顺序和轻度滤波规则输出到扬声器 |
 | 阶段 2 和矫正 | 本地中文识别输出意象候选或矫正词 | ESP-SR AFE 与 MultiNet 输出有限中文短语 ID，映射到同一套意象和矫正事件 |
 | 三属性、成长与昼夜 | 共用核心，读取电脑时钟和本地存档 | 共用核心，读取板上时钟与光照和 NVS 存档 |
-| 缸体表现 | 本地界面渲染脑体、液面和状态提示 | LCD 渲染对应画面，保留可辨认的视觉反馈和时间节奏 |
+| 缸体表现 | LVGL 桌面模拟器渲染脑体、液面和状态提示 | LCD 渲染对应画面，保留可辨认的视觉反馈和时间节奏 |
 
-阶段 1 的 ESP32 基础路径采用已有 PCM 的缓冲、分段播放和简单滤波。Tone.js 仅是电脑端可选效果，不作为首版验收必需项。两个识别器共用同一套最低验收中文语料和意象映射。电脑端可扩展识别范围，但首版玩法的通过标准不能依赖 ESP32 未验证的开放短句识别。阶段 3 仍需验证真实模型的体积、延迟与声画并发，只有板上实测通过才能标记为支持。
+阶段 1 的 ESP32 基础路径采用已有 PCM 的缓冲、分段播放和简单滤波。两个识别器共用同一套最低验收中文语料和意象映射。电脑端可扩展识别范围，但首版玩法的通过标准不能依赖 ESP32 未验证的开放短句识别。阶段 3 仍需验证真实模型的体积、延迟与声画并发，只有板上实测通过才能标记为支持。
 
 电脑端先断网说“下雨了”，验证可辨认的复述，再测重复说话、权限拒绝、播放串音和矫正误触发。维护一组固定输入事件、时钟和随机种子的测试用例，在两个平台对比联想路径、权重变化、成长阈值和存档恢复。ESP32 再用真实麦克风和扬声器跑同一组语音场景，检查词序、延迟、内存和渲染流畅度。本方案尚未安装工具、下载模型或做双端实测。
 
