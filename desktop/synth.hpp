@@ -25,7 +25,12 @@ public:
 
     bool begin(const std::string& text);
     Recording poll();  // {} while the synthesis is still running
-    bool busy() const { return result_.valid(); }
+    bool busy() const {
+        // True only while the synthesis is still running; a finished future is
+        // ready to be consumed by poll().
+        return result_.valid() &&
+            result_.wait_for(std::chrono::seconds(0)) != std::future_status::ready;
+    }
     void cancel();
 
 private:

@@ -47,6 +47,20 @@ struct Display {
 
 uint32_t ticks() { return SDL_GetTicks(); }
 
+// LVGL pointer state fed from SDL events, so the diagnostics panel scrollbar
+// and drag-to-scroll work alongside the raw button hit-test below.
+struct LvglPointer {
+    int x = 0;
+    int y = 0;
+    bool pressed = false;
+} lvglPointer;
+
+void readPointer(lv_indev_t*, lv_indev_data_t* data) {
+    data->point.x = lvglPointer.x;
+    data->point.y = lvglPointer.y;
+    data->state = lvglPointer.pressed ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
+}
+
 void present(const Display& output) {
     SDL_RenderClear(output.renderer);
     SDL_RenderCopy(output.renderer, output.texture, nullptr, nullptr);
@@ -96,6 +110,10 @@ int run() {
     lv_display_set_flush_cb(display, flush);
     static std::array<uint32_t, width * height> pixels{};
     lv_display_set_buffers(display, pixels.data(), nullptr, sizeof(pixels), LV_DISPLAY_RENDER_MODE_FULL);
+    auto* pointer = lv_indev_create();
+    lv_indev_set_type(pointer, LV_INDEV_TYPE_POINTER);
+    lv_indev_set_read_cb(pointer, readPointer);
+    lv_indev_set_display(pointer, display);
     Tank tank(lv_screen_active());
 
     {
@@ -173,15 +191,24 @@ int run() {
                 SDL_Event event;
                 while (SDL_PollEvent(&event)) {
                     if (event.type == SDL_QUIT) running = false;
+                    if (event.type == SDL_MOUSEMOTION) {
+                        lvglPointer.x = event.motion.x;
+                        lvglPointer.y = event.motion.y;
+                        lvglPointer.pressed = (event.motion.state & SDL_BUTTON_LMASK) != 0;
+                    }
                     if (event.type == SDL_MOUSEBUTTONDOWN && event.button.button == SDL_BUTTON_LEFT) {
                         // SDL_RenderSetLogicalSize already scales incoming mouse events.
                         const auto x = event.button.x;
                         const auto y = event.button.y;
+                        lvglPointer.x = x;
+                        lvglPointer.y = y;
+                        lvglPointer.pressed = true;
                         pointerDown = x >= 140 && x < 180 && y >= 195 && y < 220;
                         if (pointerDown && recognizer.busy()) discardRecognition = true;
                     }
                     if ((event.type == SDL_MOUSEBUTTONUP && event.button.button == SDL_BUTTON_LEFT) ||
                         (event.type == SDL_WINDOWEVENT && event.window.event == SDL_WINDOWEVENT_FOCUS_LOST)) {
+                        lvglPointer.pressed = false;
                         pointerDown = false;
                     }
                     if (event.type == SDL_AUDIODEVICEADDED) retryAudioAt = 0;

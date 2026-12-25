@@ -38,7 +38,10 @@ std::string pickVoice() {
     argv.push_back(nullptr);
 
     int descriptors[2];
-    if (pipe(descriptors) != 0) return {};
+    if (pipe(descriptors) != 0) {
+        std::fprintf(stderr, "synth: pipe failed: %s\n", std::strerror(errno));
+        return {};
+    }
     posix_spawn_file_actions_t actions;
     const bool initialized = posix_spawn_file_actions_init(&actions) == 0;
     pid_t process = 0;
@@ -49,6 +52,7 @@ std::string pickVoice() {
     if (initialized) posix_spawn_file_actions_destroy(&actions);
     close(descriptors[1]);
     if (!started) {
+        std::fprintf(stderr, "synth: could not spawn the voice listing: %s\n", std::strerror(errno));
         close(descriptors[0]);
         return {};
     }
@@ -64,6 +68,9 @@ std::string pickVoice() {
     close(descriptors[0]);
     int status = 0;
     while (waitpid(process, &status, 0) < 0 && errno == EINTR) {}
+    if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
+        std::fprintf(stderr, "synth: the voice listing exited abnormally (%d)\n", status);
+    }
 
     std::string fallback;
     std::size_t position = 0;
@@ -82,9 +89,10 @@ std::string pickVoice() {
             auto tokenEnd = tokenStart;
             while (tokenEnd < line.size() && line[tokenEnd] != ' ') ++tokenEnd;
             const auto token = line.substr(tokenStart, tokenEnd - tokenStart);
-            if (token.size() >= 6 && token[2] == '_' &&
-                ((token.compare(0, 3, "zh_") == 0) || (token.compare(0, 3, "cmn") == 0 && token.size() >= 4))) {
-                zhChina = token.compare(0, 5, "zh_CN") == 0 || token.compare(0, 3, "cmn") == 0;
+            const bool chineseCode = (token.compare(0, 3, "zh_") == 0 && token.size() >= 5) ||
+                (token.compare(0, 3, "cmn") == 0 && token.size() >= 4);
+            if (chineseCode) {
+                zhChina = true;
                 break;
             }
             if (name.empty()) name = token;
@@ -96,6 +104,9 @@ std::string pickVoice() {
             return name;
         }
         if (fallback.empty()) fallback = name;
+    }
+    if (fallback.empty()) {
+        std::fprintf(stderr, "synth: no zh_CN voice found in the listing (%zu bytes)\n", listing.size());
     }
     return fallback;
 }
@@ -129,9 +140,19 @@ Recording resampleToProjectRate(const Recording& input, int channels, int rate) 
 } // namespace
 
 Synth::Synth() {
-    if (access(sayBinary, X_OK) != 0) return;
+    if (access(sayBinary, X_OK) != 0) {
+        std::fprintf(stderr, "synth: %s is unavailable\n", sayBinary);
+        return;
+    }
     voice_ = pickVoice();
+    if (voice_.empty()) {
+        // Defensive fallback: the classic Mandarin voice exists on most
+        // macOS installs even when the listing parse comes up empty.
+        voice_ = "Tingting";
+        std::fprintf(stderr, "synth: the voice listing yielded nothing, falling back to Tingting\n");
+    }
     ready_ = !voice_.empty();
+    std::fprintf(stderr, "synth: ready with voice \"%s\"\n", voice_.c_str());
 }
 
 Synth::~Synth() {
@@ -162,7 +183,10 @@ void Synth::cancel() {
 Recording Synth::synthesize(const std::string& text) {
     char templateName[] = "/tmp/vat-say-XXXXXX";
     const int descriptor = mkstemp(templateName);
-    if (descriptor < 0) return {};
+    if (descriptor < 0) {
+        std::fprintf(stderr, "synth: mkstemp failed: %s\n", std::strerror(errno));
+        return {};
+    }
     close(descriptor);
     const std::string output = std::string(templateName) + ".wav";
 
@@ -185,7 +209,10 @@ Recording Synth::synthesize(const std::string& text) {
         posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, "/dev/null", O_WRONLY, 0) == 0 &&
         posix_spawn(&process, binary.c_str(), &actions, nullptr, argv.data(), environ) == 0;
     if (initialized) posix_spawn_file_actions_destroy(&actions);
-    if (!started) return {};
+    if (!started) {
+        std::fprintf(stderr, "synth: could not spawn say: %s\n", std::strerror(errno));
+        return {};
+    }
 
     int status = 0;
     pid_t finished = 0;
@@ -199,13 +226,24 @@ Recording Synth::synthesize(const std::string& text) {
     if (finished == 0 || (finished < 0 && errno == EINTR)) {
         kill(process, SIGKILL);
         while (waitpid(process, &status, 0) < 0 && errno == EINTR) {}
+        std::fprintf(stderr, "synth: say timed out or was stopped\n");
     }
-    if (finished != process || !WIFEXITED(status) || WEXITSTATUS(status) != 0) return {};
+    if (finished != process || !WIFEXITED(status) || WEXITSTATUS(status) != 0) {
+        std::fprintf(stderr, "synth: say exited abnormally (finished=%d, status=%d)\n", finished, status);
+        unlink(output.c_str());
+        unlink(templateName);
+        return {};
+    }
 
     SDL_AudioSpec spec{};
     Uint8* data = nullptr;
     Uint32 bytes = 0;
-    if (!SDL_LoadWAV(output.c_str(), &spec, &data, &bytes)) return {};
+    if (!SDL_LoadWAV(output.c_str(), &spec, &data, &bytes)) {
+        std::fprintf(stderr, "synth: SDL_LoadWAV failed: %s\n", SDL_GetError());
+        unlink(output.c_str());
+        unlink(templateName);
+        return {};
+    }
     Recording samples;
     if (spec.format == AUDIO_S16SYS && bytes % sizeof(std::int16_t) == 0 && spec.channels > 0) {
         const auto count = bytes / sizeof(std::int16_t);

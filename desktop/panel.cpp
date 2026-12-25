@@ -75,9 +75,12 @@ std::string Panel::bounded(const std::string& text, std::size_t limit) {
 }
 
 void Panel::redraw() {
+    // Only snap to the bottom when the reader already stayed at the bottom;
+    // dragging the scrollbar up must not be yanked back by new content.
+    const bool atBottom = lv_obj_get_scroll_top(box_) <= 0;
     lv_label_set_text(label_, bounded(text_ + preview_, maxPanelChars).c_str());
     lv_obj_update_layout(label_);
-    lv_obj_scroll_to_y(box_, LV_COORD_MAX, LV_ANIM_OFF);
+    if (atBottom) lv_obj_scroll_to_y(box_, LV_COORD_MAX, LV_ANIM_OFF);
 }
 
 void Panel::commit(const std::string& block) {

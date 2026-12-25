@@ -171,6 +171,32 @@ int main(int argc, char** argv) {
         return 1;
     }
 
+    // Acceptance (D11): any word must get a semantically relevant free
+    // answer — saying 你好 brings back a greeting, not an echo or word-list
+    // strings.
+    DialogueInput hello;
+    hello.memory = second;
+    hello.stage = 3;
+    hello.heard = "你好";
+    hello.imagery = "（没有新联想）";
+    const auto greeting = run(dialogue, hello);
+    if (!greeting || checkTrace(*greeting, "你好", {}, earlierPrompt) != 0) {
+        if (greeting && greeting->trace) {
+            std::cerr << "greeting outcome: " << greeting->trace->outcome
+                      << ", output: " << greeting->trace->output << "\n";
+        }
+        return 1;
+    }
+    bool greeted = false;
+    for (const auto* marker : {"你好", "哈喽", "嗨", "醒", "早上好", "好呀"}) {
+        if (greeting->answer->find(marker) != std::string::npos) greeted = true;
+    }
+    if (expect(greeted, "greeting brings a greeting reply") != 0) {
+        std::cerr << "greeting answer: " << *greeting->answer << "\n";
+        return 1;
+    }
+    std::cout << *greeting->answer << " (greeting)\n";
+
     // The spoken answer is voiced through the local synthesizer, with a
     // graceful fallback when no Chinese voice is installed.
     if (synth.ready()) {

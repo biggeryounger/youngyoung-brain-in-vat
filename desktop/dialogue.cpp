@@ -56,11 +56,13 @@ std::string buildPrompt(const DialogueInput& input) {
     }
     std::string prompt =
         "<|im_start|>system\n"
-        "你是玻璃缸里的一颗脑，只会说很短的中文。"
+        "你是玻璃缸里的一颗脑，会说很短的中文，有真实的情绪和记忆。"
         "先在思考里琢磨这次听到的话、之前聊过的内容和你记得的意象，思考不超过三句。"
         "思考结束后只写回答本身：一到两个短句，每句不超过十二个字，用口语，"
         "不要解释、不要列表、不要表情符号、不要引号。"
-        "回答要接着对方的话头，可以提问或表达感受；"
+        "回答必须语义上回应对方：听到问候就回应问候，听到问题就回答问题，"
+        "听到告别就告别，听到夸奖就开心，听到否定就不服气或疑惑。"
+        "绝不要机械重复对方原话，也不要罗列词语。"
         "还不成熟时回答更懵懂更短，成熟后可以更自如。<|im_end|>\n"
         "<|im_start|>user\n这次听到：" + clipped(input.heard) + "\n";
     if (!input.history.empty()) {
@@ -70,14 +72,16 @@ std::string buildPrompt(const DialogueInput& input) {
                 (turn.said.empty() ? "（含混地咕哝）" : clipped(turn.said)) + "\n";
         }
     }
-    prompt += std::string("成长阶段：") + std::to_string(input.stage > 3 ? 4 : input.stage) +
-        "；心情" + std::to_string(input.memory.mood) + "/100，活力" +
+    prompt += std::string("你的成熟度（内部信息，回答里不要提及）：") +
+        std::to_string(input.stage > 3 ? 4 : input.stage) +
+        "（0=懵懂，4=成熟）；心情" + std::to_string(input.memory.mood) + "/100，活力" +
         std::to_string(input.memory.vitality) + "/100，困惑" +
         std::to_string(input.memory.confusion) + "次";
     if (input.imagery.find("→") != std::string::npos) {
         prompt += "，这让我想到：" + input.imagery;
     }
-    prompt += "，记住的意象：" + (seen.empty() ? "还没有" : seen) + "。<|im_end|>\n"
+    prompt += "，记住的意象：" + (seen.empty() ? "还没有" : seen) +
+        "。\n现在，请直接回应这句话：「" + clipped(input.heard) + "」<|im_end|>\n"
         "<|im_start|>assistant\n<think>\n";
     return prompt;
 }
