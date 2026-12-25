@@ -25,7 +25,6 @@ using namespace std::chrono_literals;
 
 constexpr unsigned maxHistoryTurns = 6;
 constexpr std::size_t maxTurnChars = 240;
-constexpr unsigned maxAnswerWords = 8;
 
 // Trims overly long player or brain text without splitting a UTF-8 sequence.
 std::string clipped(const std::string& text) {
@@ -44,28 +43,25 @@ std::string trim(std::string text) {
     return first == std::string::npos ? std::string{} : text.substr(first);
 }
 
-// The prompt carries the recognized words, the recent session turns and the
-// nurture state, so the model can follow up on what was actually said.
+// The prompt carries the recognized words, the recent session turns, the
+// invisible nurture state and the growth stage, so the free answers stay
+// short, conversational and shaped by how grown the brain is.
 std::string buildPrompt(const DialogueInput& input) {
-    if (input.path) {
-        const auto start = static_cast<unsigned>(input.path->start);
-        const auto end = static_cast<unsigned>(input.path->end);
-        if (start >= conceptCount || end >= conceptCount) return {};
-    }
     std::string seen;
     for (unsigned i = 0; i < conceptCount; ++i) {
         if (input.memory.seenConcepts & (1u << i)) {
             if (!seen.empty()) seen += "、";
-            seen += std::string(conceptName(i));
+            seen += conceptName(i);
         }
     }
     std::string prompt =
         "<|im_start|>system\n"
-        "你是玻璃缸里的一颗脑，只会用很短的中文回答。"
-        "先在思考里琢磨这次听到的话、之前聊过的内容、熟悉的词和本轮联想，思考不超过三句。"
-        "思考结束后只写答案本身，不写别的字。"
-        "答案只能用这些词：水、冷、向下、安静、里面、光。一到三个词，词之间用中文逗号或句号，"
-        "结尾可加一个句号。优先说本轮联想的两个词，也可以加一个听到或想到的词。<|im_end|>\n"
+        "你是玻璃缸里的一颗脑，只会说很短的中文。"
+        "先在思考里琢磨这次听到的话、之前聊过的内容和你记得的意象，思考不超过三句。"
+        "思考结束后只写回答本身：一到两个短句，每句不超过十二个字，用口语，"
+        "不要解释、不要列表、不要表情符号、不要引号。"
+        "回答要接着对方的话头，可以提问或表达感受；"
+        "还不成熟时回答更懵懂更短，成熟后可以更自如。<|im_end|>\n"
         "<|im_start|>user\n这次听到：" + clipped(input.heard) + "\n";
     if (!input.history.empty()) {
         prompt += "之前的对话：\n";
@@ -74,37 +70,25 @@ std::string buildPrompt(const DialogueInput& input) {
                 (turn.said.empty() ? "（含混地咕哝）" : clipped(turn.said)) + "\n";
         }
     }
-    if (input.path) {
-        const auto start = static_cast<unsigned>(input.path->start);
-        const auto end = static_cast<unsigned>(input.path->end);
-        prompt += std::string("本轮联想：") + std::string(conceptName(start)) + " → " +
-            std::string(conceptName(end)) + "，熟悉度" + std::to_string(input.memory.weights[start][end]);
-    } else {
-        prompt += "本轮没有新的联想，接着刚才的话题聊";
+    prompt += std::string("成长阶段：") + std::to_string(input.stage > 3 ? 4 : input.stage) +
+        "；心情" + std::to_string(input.memory.mood) + "/100，活力" +
+        std::to_string(input.memory.vitality) + "/100，困惑" +
+        std::to_string(input.memory.confusion) + "次";
+    if (input.imagery.find("→") != std::string::npos) {
+        prompt += "，这让我想到：" + input.imagery;
     }
-    prompt += std::string("，困惑") + std::to_string(input.memory.confusion) +
-        "次，记住的意象：" + (seen.empty() ? "还没有" : seen) + "。<|im_end|>\n"
+    prompt += "，记住的意象：" + (seen.empty() ? "还没有" : seen) + "。<|im_end|>\n"
         "<|im_start|>assistant\n<think>\n";
     return prompt;
 }
 
-// The grammar keeps the whole completion inside the think block and the
-// speakable word list, so any accepted output can be voiced. One to three
-// words, separated by a Chinese comma or period, with an optional period.
+// The answer is free bounded text: the model may speak any short Chinese
+// sentence, which is then voiced through local speech synthesis. The grammar
+// only bounds the length and keeps the completion away from template tokens.
 std::string buildGrammar() {
-    std::string grammar =
-        "root ::= think \"</think>\" answer\n"
-        "think ::= [^<]*\n"
-        "answer ::= word (sep word)? (sep word)? tail?\n"
-        "tail ::= \"。\"\n"
-        "sep ::= \"，\" | \"。\"\n"
-        "word ::= ";
-    for (unsigned i = 0; i < conceptCount; ++i) {
-        if (i) grammar += " | ";
-        grammar += "\"" + std::string(conceptName(i)) + "\"";
-    }
-    grammar += '\n';
-    return grammar;
+    return "root ::= think \"</think>\" \"\\n\"? answer\n"
+           "think ::= [^<]*\n"
+           "answer ::= [^<\\r\\n]{1,26}\n";
 }
 
 std::string runCompletion(const std::string& runner, const std::string& model,
@@ -259,54 +243,13 @@ DialogueResult Dialogue::generate(const DialogueInput& input) const {
     result.trace->thinking = trim(raw.substr(0, split));
     const auto answer = trim(raw.substr(split + boundary.size()));
     result.trace->output = answer;
-    auto line = parseDialogueLine(answer);
-    if (!line) {
-        result.trace->outcome = "回答不在词表内，已回落";
+    if (answer.empty()) {
+        result.trace->outcome = "无有效回答，已回落";
         return result;
     }
     result.trace->outcome = "本地模型";
-    result.line = std::move(line);
+    result.answer = answer;
     return result;
-}
-
-std::optional<DialogueLine> parseDialogueLine(const std::string& answer) {
-    constexpr std::array<std::string_view, 9> separators{
-        "，", "。", "！", "？", "；", "、", "\n", " ", "\t",
-    };
-    DialogueLine line;
-    unsigned pause = 220;
-    std::string word;
-    bool spoken = false;
-    std::size_t offset = 0;
-    const auto flush = [&](bool trailing) -> bool {
-        if (word.empty()) return true;
-        const auto index = conceptIndex(word);
-        if (!index || line.concepts.size() >= maxAnswerWords) return false;
-        line.concepts.push_back(*index);
-        line.pausesMs.push_back(trailing ? 0u : pause);
-        word.clear();
-        spoken = true;
-        return true;
-    };
-    while (offset < answer.size()) {
-        bool matched = false;
-        for (const auto separator : separators) {
-            if (answer.compare(offset, separator.size(), separator) == 0) {
-                pause = separator == "，" || separator == "、" ? 220u : 410u;
-                if (!flush(false)) return std::nullopt;
-                offset += separator.size();
-                matched = true;
-                break;
-            }
-        }
-        if (!matched) {
-            word.push_back(answer[offset]);
-            ++offset;
-        }
-    }
-    if (!flush(true) || !spoken || line.concepts.empty()) return std::nullopt;
-    line.text = answer;
-    return line;
 }
 
 } // namespace vat::desktop

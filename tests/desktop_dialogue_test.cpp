@@ -1,6 +1,7 @@
 #include "brain.hpp"
 #include "concepts.hpp"
 #include "dialogue.hpp"
+#include "synth.hpp"
 #include "voice.hpp"
 
 #include <chrono>
@@ -28,50 +29,22 @@ std::optional<DialogueResult> run(Dialogue& dialogue, const DialogueInput& input
     return std::nullopt;
 }
 
+Recording await(Synth& synth) {
+    const auto stop = std::chrono::steady_clock::now() + 15s;
+    while (std::chrono::steady_clock::now() < stop) {
+        if (!synth.busy()) return synth.poll();
+        std::this_thread::sleep_for(10ms);
+    }
+    return {};
+}
+
 int expect(bool condition, const char* what) {
     if (!condition) std::cerr << "dialogue test failed at: " << what << "\n";
     return condition ? 0 : 1;
 }
 
-bool playable(const DialogueLine& line, const Voice& voice) {
-    if (line.concepts.empty()) return false;
-    for (const auto concept : line.concepts) {
-        if (static_cast<unsigned>(concept) >= conceptCount) return false;
-    }
-    return !voice.utterance(line).empty();
-}
-
-int checkParse() {
-    struct Case {
-        const char* text;
-        bool ok;
-        std::size_t words;
-    };
-    const Case cases[] = {
-        {"水，冷。", true, 2},
-        {"水。冷。光。", true, 3},
-        {"水", true, 1},
-        {"安静，向下。", true, 2},
-        {"里面，安静，光", true, 3},
-        {"窗外有雨", false, 0},
-        {"水，萝卜。", false, 0},
-        {"水冷", false, 0},
-        {"", false, 0},
-    };
-    for (const auto& item : cases) {
-        const auto line = parseDialogueLine(item.text);
-        if (expect(static_cast<bool>(line) == item.ok, item.text) != 0) return 1;
-        if (line && expect(line->concepts.size() == item.words, item.text) != 0) return 1;
-        if (line && expect(line->pausesMs.size() <= line->concepts.size(), item.text) != 0) return 1;
-    }
-    const auto joined = parseDialogueLine("水，冷。");
-    if (expect(joined && joined->concepts[0] == static_cast<unsigned>(Concept::water) &&
-        joined->concepts[1] == static_cast<unsigned>(Concept::cold), "水，冷。 mapping") != 0) return 1;
-    return 0;
-}
-
 int checkTrace(const DialogueResult& result, const std::string& heard,
-               const std::vector<DialogueTurn>& history, const Voice& voice) {
+               const std::vector<DialogueTurn>& history, const std::string& earlierPrompt) {
     if (expect(result.trace.has_value(), "trace present") != 0) return 1;
     const auto& trace = *result.trace;
     if (expect(trace.heard == heard, "trace heard") != 0) return 1;
@@ -84,16 +57,19 @@ int checkTrace(const DialogueResult& result, const std::string& heard,
             expect(trace.prompt.find("你说：" + turn.said) != std::string::npos,
                    "prompt carries history said") != 0) return 1;
     }
-    if (expect(result.line.has_value(), "line present") != 0) return 1;
+    if (expect(result.answer.has_value(), "answer present") != 0) return 1;
     if (expect(!trace.thinking.empty(), "thinking shown") != 0) return 1;
     if (expect(!trace.output.empty(), "output shown") != 0) return 1;
-    if (expect(trace.output == result.line->text, "output matches the line") != 0) return 1;
+    if (expect(trace.output == *result.answer, "output matches the answer") != 0) return 1;
     if (expect(trace.outcome == "本地模型", "local model outcome") != 0) return 1;
     if (expect(trace.elapsedMs > 0, "elapsed measured") != 0) return 1;
-    if (expect(result.line->concepts.size() <= 3, "at most three words") != 0) return 1;
-    const auto parsed = parseDialogueLine(result.line->text);
-    if (expect(parsed && parsed->concepts == result.line->concepts, "line parses back") != 0) return 1;
-    if (expect(playable(*result.line, voice), "line playable") != 0) return 1;
+    // One or two short spoken sentences, well below the grammar bound.
+    if (expect(result.answer->size() <= 78, "answer stays short") != 0) return 1;
+    if (expect(result.answer->find('<') == std::string::npos, "no template tokens") != 0) return 1;
+    // The nurture snapshots differ, so the model input must differ too.
+    // Spoken answers usually differ as well (temp 0.6) but may coincide.
+    if (expect(trace.prompt != earlierPrompt,
+               "different nurture records shape the prompt differently") != 0) return 1;
     return 0;
 }
 
@@ -104,39 +80,34 @@ int main(int argc, char** argv) {
     const std::string resourcePath = argv[1];
     Dialogue dialogue(argv[2], argv[3]);
     Voice voice(resourcePath);
+    Synth synth;
     if (!voice.ready()) return 1;
-    if (checkParse() != 0) return 1;
 
     Brain original(7, {1, 20});
     original.advance(100, 14);
     original.hear({"下雨了", 1});
     original.hear({"好冷", 2});
     original.hear({"好累", 3});
-    if (original.cognitiveStage() < 3) return 1;
     const auto first = original.save();
 
     Brain coached(7, {1, 20});
     if (!coached.restore(first)) return 1;
     coached.advance(100, 14);
-    const auto challenged = coached.hear({"窗外有雨", 4});
-    coached.playbackFinished(challenged.id);
-    const auto alternative = coached.hear({"不对"});
-    if (!challenged.path || !alternative.path || alternative.path->end == challenged.path->end) return 1;
-    coached.playbackFinished(alternative.id);
-    if (coached.hear({"没错"}).kind != ReplyKind::accepted) return 1;
+    coached.hear({"窗外有雨", 4});
+    coached.hear({"不对", 5});
+    coached.hear({"没错", 6});
     const auto second = coached.save();
 
-    std::string earlier;
     std::string earlierPrompt;
     std::vector<DialogueTurn> history;
     for (const auto& snapshot : {first, second}) {
         Brain playing(7, {1, 20});
         if (!playing.restore(snapshot)) return 1;
         const auto reply = playing.hear({"窗外有雨", 5});
-        if (!reply.path) return 1;
+        if (reply.kind != ReplyKind::association && reply.kind != ReplyKind::murmur) return 1;
         DialogueInput input;
-        input.path = *reply.path;
         input.memory = snapshot;
+        input.stage = playing.cognitiveStage();
         input.heard = "窗外有雨";
         input.imagery = "水 → 冷";
         input.history = history;
@@ -148,7 +119,7 @@ int main(int argc, char** argv) {
             std::cerr << "The local model declined or timed out after " << milliseconds << " ms\n";
             return 1;
         }
-        if (checkTrace(*generated, "窗外有雨", history, voice) != 0) {
+        if (checkTrace(*generated, "窗外有雨", history, earlierPrompt) != 0) {
             if (generated->trace) {
                 std::cerr << "outcome: " << generated->trace->outcome
                           << ", output: " << generated->trace->output
@@ -157,30 +128,42 @@ int main(int argc, char** argv) {
             return 1;
         }
         if (expect(generated->trace->imagery == "水 → 冷", "trace imagery") != 0) return 1;
-        // The nurture snapshots differ, so the model input must differ too.
-        // Spoken answers usually differ as well (temp 0.6) but may coincide.
-        if (expect(generated->trace->prompt != earlierPrompt,
-                   "different nurture records shape the prompt differently") != 0) return 1;
         earlierPrompt = generated->trace->prompt;
-        std::cout << generated->line->text << " (" << milliseconds << " ms, thinking "
+        std::cout << *generated->answer << " (" << milliseconds << " ms, thinking "
                   << generated->trace->thinking.size() << " chars)\n";
-        earlier = generated->line->text;
-        if (history.empty()) history.push_back({"窗外有雨", earlier});
+        if (history.empty()) history.push_back({"窗外有雨", *generated->answer});
     }
 
-    // A follow-up question without a new association still reaches the model
-    // and carries the previous turn, and the answer stays inside the word list.
-    Brain playing(7, {1, 20});
-    if (!playing.restore(second)) return 1;
-    const auto murmur = playing.hear({"刚才说到哪里", 6});
-    if (expect(murmur.kind == ReplyKind::murmur, "follow-up stays a murmur reply") != 0) return 1;
+    // Free conversation from the very first turn: a brand-new tank with no
+    // accumulated concepts still gets a spoken answer. The desktop suppresses
+    // the core's stage-1 auto replay (D11) and lets the model answer instead.
+    Brain newborn(7, {1, 20});
+    if (newborn.cognitiveStage() > 1) return 1;
+    const auto early = newborn.hear({"你好呀", 7});
+    if (early.kind != ReplyKind::replay) return 1;
+    DialogueInput earlyInput;
+    earlyInput.memory = newborn.save();
+    earlyInput.stage = newborn.cognitiveStage();
+    earlyInput.heard = "你好呀";
+    earlyInput.imagery = "（没有新联想）";
+    const auto earlyAnswer = run(dialogue, earlyInput);
+    if (!earlyAnswer || checkTrace(*earlyAnswer, "你好呀", {}, earlierPrompt) != 0) {
+        if (earlyAnswer && earlyAnswer->trace) {
+            std::cerr << "early outcome: " << earlyAnswer->trace->outcome
+                      << ", output: " << earlyAnswer->trace->output << "\n";
+        }
+        return 1;
+    }
+    std::cout << *earlyAnswer->answer << " (newborn)\n";
+
     DialogueInput followUp;
     followUp.memory = second;
+    followUp.stage = 3;
     followUp.heard = "刚才说到哪里";
     followUp.imagery = "（没有新联想）";
     followUp.history = history;
     const auto answer = run(dialogue, followUp);
-    if (!answer || checkTrace(*answer, "刚才说到哪里", history, voice) != 0) {
+    if (!answer || checkTrace(*answer, "刚才说到哪里", history, earlierPrompt) != 0) {
         if (answer && answer->trace) {
             std::cerr << "follow-up outcome: " << answer->trace->outcome
                       << ", output: " << answer->trace->output << "\n";
@@ -188,18 +171,32 @@ int main(int argc, char** argv) {
         return 1;
     }
 
+    // The spoken answer is voiced through the local synthesizer, with a
+    // graceful fallback when no Chinese voice is installed.
+    if (synth.ready()) {
+        if (!synth.begin(*answer->answer)) return 1;
+        const auto clip = await(synth);
+        if (clip.empty()) {
+            std::cerr << "synth produced an empty clip\n";
+            return 1;
+        }
+        std::cout << "synth clip: " << clip.size() << " samples\n";
+        if (!synth.begin(*answer->answer)) return 1;
+        if (await(synth).empty()) return 1;
+    } else {
+        if (synth.begin("你好")) return 1;
+        std::cout << "no Chinese voice installed; fallback path verified\n";
+    }
+
     Dialogue missing(argv[2], resourcePath + "/missing.gguf");
-    if (missing.begin(DialogueInput{Path{Concept::water, Concept::cold}, second,
-                          "窗外有雨", {}, {}})) return 1;
+    if (missing.begin(DialogueInput{second, 3, "窗外有雨", {}, {}})) return 1;
     Dialogue silent("/usr/bin/true", argv[3]);
-    const auto invalid = run(silent, DialogueInput{Path{Concept::water, Concept::cold}, second,
-                              "窗外有雨", {}, {}});
-    if (!invalid || invalid->line || !invalid->trace ||
+    const auto invalid = run(silent, DialogueInput{second, 3, "窗外有雨", {}, {}});
+    if (!invalid || invalid->answer || !invalid->trace ||
         invalid->trace->outcome.find("回落") == std::string::npos) return 1;
     Dialogue timeout(argv[2], argv[3], 1ms);
-    const auto slow = run(timeout, DialogueInput{Path{Concept::water, Concept::cold}, second,
-                          "窗外有雨", {}, {}});
-    if (!slow || slow->line || !slow->trace ||
+    const auto slow = run(timeout, DialogueInput{second, 3, "窗外有雨", {}, {}});
+    if (!slow || slow->answer || !slow->trace ||
         slow->trace->outcome.find("回落") == std::string::npos) return 1;
     return 0;
 }

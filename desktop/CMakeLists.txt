@@ -87,7 +87,7 @@ set_source_files_properties(${VAT_VOICE_ASSETS} PROPERTIES MACOSX_PACKAGE_LOCATI
 set(VAT_FONT_LICENSE "${CMAKE_CURRENT_SOURCE_DIR}/font/NotoSansSC-OFL.txt")
 set_source_files_properties("${VAT_FONT_LICENSE}" PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
 add_executable(vat_desktop MACOSX_BUNDLE main.mm save.mm audio.cpp dialogue.cpp recognition.cpp
-    response.cpp tank.cpp panel.cpp diagnostics.cpp keywords.cpp voice.cpp
+    response.cpp tank.cpp panel.cpp diagnostics.cpp synth.cpp keywords.cpp voice.cpp
     "${VAT_SPEECH_MODEL}" "${VAT_FONT}" "${VAT_FONT_LICENSE}" ${VAT_VOICE_ASSETS}
     ${VAT_SHERPA_ASSETS} ${VAT_SHERPA_FRAMEWORKS})
 target_link_libraries(vat_desktop PRIVATE vat_core lvgl::lvgl SDL2::SDL2-static whisper vat_sherpa
@@ -127,6 +127,13 @@ if(BUILD_TESTING)
     target_include_directories(vat_diagnostics_tests PRIVATE .)
     add_test(NAME vat_diagnostics_tests COMMAND vat_diagnostics_tests)
 
+    add_executable(vat_synth_tests ../tests/desktop_synth_test.cpp synth.cpp)
+    target_compile_features(vat_synth_tests PRIVATE cxx_std_17)
+    set_target_properties(vat_synth_tests PROPERTIES CXX_EXTENSIONS OFF)
+    target_include_directories(vat_synth_tests PRIVATE .)
+    target_link_libraries(vat_synth_tests PRIVATE SDL2::SDL2)
+    add_test(NAME vat_synth_tests COMMAND vat_synth_tests)
+
     set(speech_fixtures "${PROJECT_SOURCE_DIR}/tests/fixtures/speech")
     add_test(NAME vat_local_recognition_tests COMMAND vat_desktop_speech_tests
         "$<TARGET_BUNDLE_CONTENT_DIR:vat_desktop>/Resources" "${VAT_SPEECH_MODEL}"
@@ -136,7 +143,7 @@ if(BUILD_TESTING)
         "${speech_fixtures}/no.wav" "${speech_fixtures}/yes.wav"
     )
     if(VAT_DIALOGUE)
-        add_executable(vat_dialogue_tests ../tests/desktop_dialogue_test.cpp dialogue.cpp voice.cpp)
+        add_executable(vat_dialogue_tests ../tests/desktop_dialogue_test.cpp dialogue.cpp synth.cpp voice.cpp)
         target_include_directories(vat_dialogue_tests PRIVATE .)
         target_link_libraries(vat_dialogue_tests PRIVATE vat_core SDL2::SDL2)
         add_test(NAME vat_dialogue_tests COMMAND vat_dialogue_tests

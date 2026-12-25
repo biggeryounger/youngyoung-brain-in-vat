@@ -20,13 +20,6 @@ struct DialogueTurn {
     std::string said;   // what the brain answered, as spoken
 };
 
-// A speakable answer: concept word sequence with the pause after each word.
-struct DialogueLine {
-    std::string text;                // e.g. "水，冷。"
-    std::vector<unsigned> concepts;  // vat::Concept ids, one per word
-    std::vector<unsigned> pausesMs;  // pause after words[i], clamped to the last gap
-};
-
 // Everything the diagnostics panel and log need about one model call.
 struct DialogueTrace {
     std::string heard;      // recognized text fed into the prompt
@@ -39,13 +32,13 @@ struct DialogueTrace {
 };
 
 struct DialogueResult {
-    std::optional<DialogueLine> line;  // nullopt means fall back to the stage-2 reply
+    std::optional<std::string> answer;  // spoken reply, nullopt means fall back to murmur
     std::optional<DialogueTrace> trace;
 };
 
 struct DialogueInput {
-    std::optional<Path> path;  // nullopt lets the model keep talking without a new association
     Snapshot memory;
+    unsigned stage = 1;      // cognitive stage, shapes how youthful the answer sounds
     std::string heard;
     std::string imagery;
     std::vector<DialogueTurn> history;
@@ -75,9 +68,5 @@ private:
     mutable std::string stream_;
     std::future<DialogueResult> result_;
 };
-
-// Splits a model answer such as "水，冷。" into a speakable line. Returns
-// nullopt when the text leaves the word list.
-std::optional<DialogueLine> parseDialogueLine(const std::string& answer);
 
 } // namespace vat::desktop

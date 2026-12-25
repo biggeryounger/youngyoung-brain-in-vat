@@ -13,6 +13,7 @@
 #include "voice.hpp"
 #include "save.hpp"
 #include "dialogue.hpp"
+#include "synth.hpp"
 #include "panel.hpp"
 #include "diagnostics.hpp"
 #include "tank_button.hpp"
@@ -104,6 +105,7 @@ int run() {
         Voice voice(resources);
         Dialogue dialogue(resources + "/dialogue/llama-completion",
                           resources + "/Qwen3-0.6B-Q4_K_M.gguf");
+        Synth synth;
         Panel panel(lv_screen_active(), resources + "/NotoSansSC.ttf");
         const auto diagnosticsPath = defaultDiagnosticsLogPath();
         const auto logTurn = [&](const std::string& heard, const std::string& imagery,
@@ -125,6 +127,7 @@ int run() {
         };
         std::optional<vat::Reply> pendingDialogue;
         std::string pendingHeard;
+        std::string pendingSpeech;
         std::vector<DialogueTurn> history;
         std::uint64_t streamedAt = 0;
         const bool assetsReady = recognizer.ready() && voice.ready();
@@ -152,9 +155,7 @@ int run() {
         };
         std::uint64_t savedAt = 0;
         std::optional<Activity> shown;
-        std::optional<std::uint64_t> recordingStart;
         std::uint64_t playbackReply = 0;
-        std::uint64_t confusedUntil = 0;
         std::string audioError;
         std::uint64_t retryAudioAt = 0;
         bool ready = false;
@@ -240,6 +241,8 @@ int run() {
                     playbackReply = 0;
                     pendingDialogue.reset();
                     pendingHeard.clear();
+                    pendingSpeech.clear();
+                    synth.cancel();
                     audio.interrupt();
                     audio.beginHold();
                     manualCapture = true;
@@ -254,27 +257,42 @@ int run() {
                 if (ready) {
                     if (response.phase(now) == ResponsePhase::speaking && !audio.playing()) {
                         response.finishPlayback(now);
-                        brain.playbackFinished(playbackReply);
                         playbackReply = 0;
                     }
                     if (auto generated = dialogue.poll()) {
                         if (pendingDialogue) {
-                            Recording clip;
-                            if (generated->line) clip = voice.utterance(*generated->line);
-                            if (clip.empty()) clip = voice.utterance(*pendingDialogue);
-                            if (response.begin(std::move(clip), now)) playbackReply = pendingDialogue->id;
                             if (generated->trace) {
                                 panel.turn(*generated->trace);
                                 logTurn(pendingHeard, generated->trace->imagery, "", &*generated->trace);
-                                if (history.size() >= 6) history.erase(history.begin());
-                                history.push_back({pendingHeard,
-                                    generated->line ? generated->line->text : std::string{}});
                             }
-                            pendingDialogue.reset();
+                            if (generated->answer && synth.begin(*generated->answer)) {
+                                pendingSpeech = *generated->answer;
+                            } else {
+                                if (generated->answer) {
+                                    panel.note("无法合成语音，含混回应");
+                                }
+                                auto clip = voice.utterance(*pendingDialogue);
+                                if (response.begin(std::move(clip), now)) playbackReply = pendingDialogue->id;
+                                pendingDialogue.reset();
+                            }
                         }
                     } else if (pendingDialogue && now - streamedAt >= 100) {
                         panel.streaming(dialogue.stream());
                         streamedAt = now;
+                    }
+                    if (pendingDialogue && !pendingSpeech.empty() && !synth.busy()) {
+                        auto clip = synth.poll();
+                        if (clip.empty()) {
+                            panel.note("无法合成语音，含混回应");
+                            clip = voice.utterance(*pendingDialogue);
+                        } else {
+                            clip = mechanical(clip);
+                        }
+                        if (response.begin(std::move(clip), now)) playbackReply = pendingDialogue->id;
+                        if (history.size() >= 6) history.erase(history.begin());
+                        history.push_back({pendingHeard, pendingSpeech});
+                        pendingSpeech.clear();
+                        pendingDialogue.reset();
                     }
                     auto spoken = recognizer.poll();
                     if (spoken && std::exchange(discardRecognition, false)) {
@@ -285,17 +303,15 @@ int run() {
                         audio.discardInput();
                         const auto& text = spoken->text;
                         panel.heard(text.empty() ? "（没有听清）" : text);
-                        const bool canUseDialogue = brain.cognitiveStage() >= 3 && !text.empty();
+                        const bool asksReplay = text.rfind("复述", 0) == 0 || text.rfind("请复述", 0) == 0;
                         bool care = false;
                         vat::Reply reply{vat::ReplyKind::murmur};
                         if (text == "投喂" || text == "醒醒") {
                             care = true;
                             brain.care(text == "投喂" ? vat::Care::feed : vat::Care::wake);
-                        } else {
-                            const bool asksReplay = text.rfind("复述", 0) == 0 || text.rfind("请复述", 0) == 0;
-                            const auto kind = asksReplay || (text.empty() && !spoken->allowCorrection)
-                                ? vat::InputKind::requestedReplay :
-                                              text.empty() ? vat::InputKind::unclear : vat::InputKind::speech;
+                        } else if (!text.empty()) {
+                            const auto kind = asksReplay ? vat::InputKind::requestedReplay
+                                                         : vat::InputKind::speech;
                             reply = brain.hear({text, 1, kind, spoken->capturedAt});
                         }
                         const auto imagery = reply.path
@@ -305,20 +321,21 @@ int run() {
                         if (reply.path) panel.imagery(imagery);
                         saveGame();
                         savedAt = seconds;
-                        const bool dialogueCandidate = !care && !reply.correctionRetry &&
-                            (reply.kind == vat::ReplyKind::association ||
-                             reply.kind == vat::ReplyKind::murmur);
-                        if (reply.kind == vat::ReplyKind::silence) {
-                            confusedUntil = now + 650;
-                            panel.note("矫正两次，结束本轮");
-                            logTurn(text, imagery, "矫正后结束本轮", nullptr);
-                        } else if (care) {
+                        if (care) {
                             panel.note("语音照料：" + text);
                             logTurn(text, imagery, "语音照料", nullptr);
-                        } else if (canUseDialogue && dialogueCandidate) {
+                        } else if (reply.kind == vat::ReplyKind::replay) {
+                            // Only the explicit "复述…" command replays the raw voice.
+                            panel.note("复述原声");
+                            logTurn(text, imagery, "复述原声", nullptr);
+                            auto samples = std::move(spoken->recording);
+                            const auto voiced = mechanical(samples);
+                            if (response.begin(std::move(voiced), now)) playbackReply = reply.id;
+                        } else if (!text.empty()) {
+                            // Every other utterance goes straight to the model.
                             DialogueInput input;
-                            input.path = reply.path;
                             input.memory = brain.save();
+                            input.stage = brain.cognitiveStage();
                             input.heard = text;
                             input.imagery = imagery;
                             input.history = history;
@@ -327,23 +344,16 @@ int run() {
                                 pendingHeard = text;
                                 streamedAt = 0;
                             } else {
-                                panel.note("本地模型无法启动，回落到呓语");
+                                panel.note("本地模型无法启动，含混回应");
                                 logTurn(text, imagery, "模型无法启动，已回落", nullptr);
-                                const auto samples = voice.utterance(reply);
-                                if (response.begin(samples, now)) playbackReply = reply.id;
+                                const auto clip = voice.utterance(reply);
+                                if (response.begin(std::move(clip), now)) playbackReply = reply.id;
                             }
                         } else {
-                            const std::string reason = reply.kind == vat::ReplyKind::replay ? "复述原声"
-                                : reply.kind == vat::ReplyKind::accepted ? "矫正确认，已强化"
-                                : reply.correctionRetry ? "矫正后换路径重说"
-                                : text.empty() ? "没有听清，含混回应"
-                                : !canUseDialogue ? "认知未到简短回答，走联想呓语" : "含混回应";
-                            panel.note(reason);
-                            logTurn(text, imagery, reason, nullptr);
-                            const auto samples = reply.kind == vat::ReplyKind::replay
-                                ? std::move(spoken->recording) : voice.utterance(reply);
-                            const auto voiced = reply.kind == vat::ReplyKind::replay ? mechanical(samples) : samples;
-                            if (response.begin(voiced, now)) playbackReply = reply.id;
+                            panel.note("没有听清，含混回应");
+                            logTurn(text, imagery, "没有听清，含混回应", nullptr);
+                            const auto clip = voice.utterance(reply);
+                            if (response.begin(std::move(clip), now)) playbackReply = reply.id;
                         }
                     }
                     if (manualCapture) {
@@ -353,15 +363,6 @@ int run() {
                         if (!recording.empty() && !recognizer.busy()) {
                             recognizer.submit(std::move(recording));
                         }
-                    } else if (!pointerDown && brain.correctionOpenAt(seconds) &&
-                               response.phase(now) == ResponsePhase::idle && !recognizer.busy() && !pendingDialogue) {
-                        auto recording = audio.poll();
-                        if (audio.recording() && !recordingStart) recordingStart = seconds;
-                        if (!recording.empty()) {
-                            const auto captured = recordingStart.value_or(seconds);
-                            recognizer.submit(std::move(recording), captured, brain.correctionOpenAt(captured));
-                        }
-                        if (!audio.recording()) recordingStart.reset();
                     } else {
                         audio.discardInput();
                     }
@@ -379,10 +380,10 @@ int run() {
                         case ResponsePhase::speaking: activity = Activity::responding; break;
                         case ResponsePhase::settling: activity = Activity::settling; break;
                         case ResponsePhase::idle:
-                            activity = recognizer.busy() || pendingDialogue ? Activity::understanding :
+                            activity = recognizer.busy() || pendingDialogue || !pendingSpeech.empty()
+                                ? Activity::understanding :
                                        manualCapture || audio.recording() ? Activity::listening :
-                                       now < confusedUntil ? Activity::confused :
-                                       brain.correctionOpenAt(seconds) ? Activity::correctable : Activity::waiting;
+                                       Activity::waiting;
                             break;
                     }
                     if (!ready) activity = Activity::unavailable;
