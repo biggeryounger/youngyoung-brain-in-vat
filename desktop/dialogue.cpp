@@ -43,45 +43,31 @@ std::string trim(std::string text) {
     return first == std::string::npos ? std::string{} : text.substr(first);
 }
 
-// The prompt carries the recognized words, the recent session turns, the
-// invisible nurture state and the growth stage, so the free answers stay
-// short, conversational and shaped by how grown the brain is.
+// The system prompt is the V3.4 chat persona supplied by the user: conversational,
+// mood-aware, no imagery bookkeeping in the prompt. The model only sees the
+// heard words, the recent session turns and an internal-state hint.
 std::string buildPrompt(const DialogueInput& input) {
-    std::string seen;
-    for (unsigned i = 0; i < conceptCount; ++i) {
-        if (input.memory.seenConcepts & (1u << i)) {
-            if (!seen.empty()) seen += "、";
-            seen += conceptName(i);
-        }
-    }
     std::string prompt =
         "<|im_start|>system\n"
-        "你是玻璃缸里的一颗脑，会说很短的中文，有真实的情绪和记忆。"
-        "先在思考里琢磨这次听到的话、之前聊过的内容和你记得的意象，思考不超过三句。"
-        "思考结束后只写回答本身：一到两个短句，每句不超过十二个字，用口语，"
-        "不要解释、不要列表、不要表情符号、不要引号。"
-        "回答必须语义上回应对方：听到问候就回应问候，听到问题就回答问题，"
-        "听到告别就告别，听到夸奖就开心，听到否定就不服气或疑惑。"
-        "绝不要机械重复对方原话，也不要罗列词语。"
-        "还不成熟时回答更懵懂更短，成熟后可以更自如。<|im_end|>\n"
-        "<|im_start|>user\n这次听到：" + clipped(input.heard) + "\n";
+        "你是住在玻璃缸里的一颗脑，正在用中文和眼前的人聊天。你有点好奇，有自己的心情，熟了以后偶尔会开个小玩笑。平时像聊天一样说话。\n"
+        "先接住对方这次想说的事。如果对方接着上文讲，就顺着聊。对方问你，就先回答。对方分享感受，就回应那件具体的事。有必要问时再问，一次问一个。\n"
+        "通常说一两句，长短随话题。用嘴里说得出来的词。像「嗯」「啊」「哦」这样的语气词，顺口时才用。\n"
+        "成熟度低时，话可以少一点，想法直接一点。成熟后，更能接住玩笑和弦外之音。心情和活力只影响语气。只有和这句话有关时，才提起联想或记住的东西。聊到缸、玻璃或自己的感觉时，可以从你的视角说。\n"
+        "如果一句话听起来有点怪，能从上下文猜到意思就接着聊。如果关键信息确实没听清，就问那一小段，例如「你刚才说要去哪儿？」\n"
+        "只输出要说出口的话；说出口的话里不要带思考过程、舞台动作或内部状态。<|im_end|>\n"
+        "<|im_start|>user\n";
+    prompt += std::string("（内部状态，不要在回答里提及：成熟度") +
+        std::to_string(input.stage > 3 ? 4 : input.stage) + "/4，心情" +
+        std::to_string(input.memory.mood) + "/100，活力" +
+        std::to_string(input.memory.vitality) + "/100）\n";
     if (!input.history.empty()) {
-        prompt += "之前的对话：\n";
+        prompt += "之前聊过的：\n";
         for (const auto& turn : input.history) {
             prompt += "我说：" + clipped(turn.heard) + "\n你说：" +
                 (turn.said.empty() ? "（含混地咕哝）" : clipped(turn.said)) + "\n";
         }
     }
-    prompt += std::string("你的成熟度（内部信息，回答里不要提及）：") +
-        std::to_string(input.stage > 3 ? 4 : input.stage) +
-        "（0=懵懂，4=成熟）；心情" + std::to_string(input.memory.mood) + "/100，活力" +
-        std::to_string(input.memory.vitality) + "/100，困惑" +
-        std::to_string(input.memory.confusion) + "次";
-    if (input.imagery.find("→") != std::string::npos) {
-        prompt += "，这让我想到：" + input.imagery;
-    }
-    prompt += "，记住的意象：" + (seen.empty() ? "还没有" : seen) +
-        "。\n现在，请直接回应这句话：「" + clipped(input.heard) + "」<|im_end|>\n"
+    prompt += "【对方刚才说】" + clipped(input.heard) + "<|im_end|>\n"
         "<|im_start|>assistant\n<think>\n";
     return prompt;
 }
@@ -92,7 +78,7 @@ std::string buildPrompt(const DialogueInput& input) {
 std::string buildGrammar() {
     return "root ::= think \"</think>\" \"\\n\"? answer\n"
            "think ::= [^<]*\n"
-           "answer ::= [^<\\r\\n]{1,26}\n";
+           "answer ::= [^<\\r\\n]{1,40}\n";
 }
 
 std::string runCompletion(const std::string& runner, const std::string& model,

@@ -48,8 +48,12 @@ int checkTrace(const DialogueResult& result, const std::string& heard,
     if (expect(result.trace.has_value(), "trace present") != 0) return 1;
     const auto& trace = *result.trace;
     if (expect(trace.heard == heard, "trace heard") != 0) return 1;
-    if (expect(trace.prompt.find("这次听到：" + heard) != std::string::npos,
+    if (expect(trace.prompt.find("【对方刚才说】" + heard) != std::string::npos,
                "prompt carries the heard text") != 0) return 1;
+    // The imagery bookkeeping must stay out of the prompt (D11 revision).
+    if (expect(trace.prompt.find("记住的意象") == std::string::npos &&
+               (trace.imagery.empty() || trace.prompt.find(trace.imagery) == std::string::npos),
+               "prompt stays free of imagery bookkeeping") != 0) return 1;
     for (const auto& turn : history) {
         if (expect(trace.prompt.find("我说：" + turn.heard) != std::string::npos,
                    "prompt carries history heard") != 0) return 1;
@@ -63,8 +67,9 @@ int checkTrace(const DialogueResult& result, const std::string& heard,
     if (expect(trace.output == *result.answer, "output matches the answer") != 0) return 1;
     if (expect(trace.outcome == "本地模型", "local model outcome") != 0) return 1;
     if (expect(trace.elapsedMs > 0, "elapsed measured") != 0) return 1;
-    // One or two short spoken sentences, well below the grammar bound.
-    if (expect(result.answer->size() <= 78, "answer stays short") != 0) return 1;
+    // Spoken answers are bounded by the grammar (40 codepoints); allow the
+    // corresponding UTF-8 byte length.
+    if (expect(result.answer->size() <= 120, "answer stays short") != 0) return 1;
     if (expect(result.answer->find('<') == std::string::npos, "no template tokens") != 0) return 1;
     // The nurture snapshots differ, so the model input must differ too.
     // Spoken answers usually differ as well (temp 0.6) but may coincide.
