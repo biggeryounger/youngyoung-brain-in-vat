@@ -10,6 +10,10 @@
   h1 { font-size: 24px; font-weight: 600; }
   canvas { display: block; width: min(100%, 480px); image-rendering: pixelated; background: #080c10; }
   output { display: block; margin-top: 16px; }
+  dl { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; }
+  dl div { border: 1px solid #30464d; border-radius: 8px; padding: 12px; }
+  dt { color: #a6bdbb; font-size: 14px; }
+  dd { margin: 4px 0 0; font-variant-numeric: tabular-nums; }
   #connection { color: #a6bdbb; font-size: 14px; }
 </style>
 <main>
@@ -17,6 +21,10 @@
   <canvas id="screen" width="160" height="128" aria-label="缸中之脑模拟屏幕"></canvas>
   <output id="status" aria-live="polite">未连接 · disconnected</output>
   <p id="connection"></p>
+  <dl>
+    <div><dt>活力 · 五小时</dt><dd id="vitality">不可用</dd></div>
+    <div><dt>心情 · 每周</dt><dd id="mood">不可用</dd></div>
+  </dl>
 </main>
 <script>
 const labels = {
@@ -31,6 +39,15 @@ const image = context.createImageData(screen.width, screen.height);
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 let live = 'disconnected';
 let event = null;
+let quota = {};
+
+function renderQuota() {
+  for (const name of ['vitality', 'mood']) {
+    const value = quota[name];
+    document.querySelector('#' + name).textContent = value?.remaining === undefined
+      ? '不可用' : value.remaining + '%' + (value.status === 'cached' ? ' · 缓存' : '');
+  }
+}
 
 async function get(path) {
   const response = await fetch(path, {signal: AbortSignal.timeout(2500)});
@@ -43,10 +60,13 @@ async function pollStatus() {
     const snapshot = await (await get('/status')).json();
     live = snapshot.state;
     event = snapshot.event;
+    quota = snapshot.quota;
   } catch {
     live = 'disconnected';
     event = null;
+    for (const value of Object.values(quota)) value.status = 'cached';
   }
+  renderQuota();
   const caption = labels[live] + ' · ' + live;
   if (caption !== status.textContent) status.textContent = caption;
   connection.textContent = live === 'disconnected' ? '等待 Codex 桌面应用'

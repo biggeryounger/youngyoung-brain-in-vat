@@ -15,6 +15,8 @@ typedef enum {
 typedef struct {
     BrainState state;
     uint32_t changed_ms;
+    int8_t vitality;
+    int8_t mood;
 } Brain;
 
 const char *brain_state_name(BrainState state);

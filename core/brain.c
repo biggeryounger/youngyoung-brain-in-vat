@@ -52,7 +52,11 @@ void brain_scanline(const Brain *brain, uint32_t now_ms, unsigned y,
 {
     uint32_t elapsed = now_ms - brain->changed_ms;
     unsigned period = brain->state == BRAIN_RUNNING ? 1500 : 4800;
-    int center_y = 68 - (int)triangle(elapsed, period, 7);
+    int vitality = brain->vitality < 0 ? 60 : brain->vitality;
+    int mood = brain->mood < 0 ? 60 : brain->mood;
+    period += (100 - vitality) * 25;
+    int center_y = 68 + (100 - mood) / 14
+                   - (int)triangle(elapsed, period, 3 + vitality / 20);
     uint16_t color = colors[brain->state];
     unsigned pulse = 0;
     switch (brain->state) {
@@ -110,10 +114,15 @@ void brain_scanline(const Brain *brain, uint32_t now_ms, unsigned y,
             uint8_t index = sprite_indices[sprite_y][sprite_x];
             if (index) {
                 pixel = sprite_palette[index];
+                unsigned brightness = 60 + (unsigned)mood * 40 / 100;
+                unsigned red = (pixel >> 11) * brightness / 100;
+                unsigned green = ((pixel >> 5) & 63) * brightness / 100;
+                unsigned blue = (pixel & 31) * brightness / 100;
+                pixel = (red << 11) | (green << 5) | blue;
                 bool edge = sprite_x == 0 || !sprite_indices[sprite_y][sprite_x - 1];
                 bool neural = (brain->state == BRAIN_THINKING || brain->state == BRAIN_RUNNING)
                     && (unsigned)(sprite_x + sprite_y * 3) % 17 == elapsed / 110 % 17
-                    && ((pixel >> 5) & 63) < 27;
+                    && ((sprite_palette[index] >> 5) & 63) < 14 + vitality / 6;
                 if (neural || (edge && brain->state == BRAIN_ERROR && pulse > 2)) {
                     pixel = color;
                 }

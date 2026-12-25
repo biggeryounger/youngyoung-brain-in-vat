@@ -13,6 +13,8 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+from quota import BINARY, Quota
+
 HOOKS = {
     'SessionStart': 'idle',
     'UserPromptSubmit': 'thinking',
@@ -90,7 +92,8 @@ def hook_config():
 
 
 class Brain(ctypes.Structure):
-    _fields_ = [('state', ctypes.c_int), ('changed_ms', ctypes.c_uint32)]
+    _fields_ = [('state', ctypes.c_int), ('changed_ms', ctypes.c_uint32),
+                ('vitality', ctypes.c_int8), ('mood', ctypes.c_int8)]
 
 
 class Core:
@@ -129,7 +132,7 @@ def milliseconds():
 class Bridge:
     def __init__(self, core):
         self.core = core
-        self.brain = Brain(core.names.index('disconnected'), milliseconds())
+        self.brain = Brain(core.names.index('disconnected'), milliseconds(), -1, -1)
         self.lock = threading.Lock()
         self.started = time.time_ns()
         self.snapshot = {'version': 1, 'state': 'disconnected', 'sessionId': None, 'sequence': 0}
@@ -195,7 +198,7 @@ class Bridge:
             stopped.wait(0.06)
 
 
-def serve(port, core):
+def serve(port, core, quota):
     bridge = Bridge(core)
     stopped = threading.Event()
 
@@ -209,11 +212,15 @@ def serve(port, core):
                 content_type = 'text/html; charset=utf-8'
             elif self.path == '/status':
                 with bridge.lock:
-                    body = json.dumps({**bridge.snapshot, 'event': bridge.hook_event}).encode()
+                    body = json.dumps({**bridge.snapshot, 'event': bridge.hook_event,
+                                       'quota': quota.snapshot(int(time.time()))}).encode()
                 content_type = 'application/json'
             elif self.path in ('/frame', '/frame?motion=off'):
+                allowances = quota.snapshot(int(time.time()))
                 with bridge.lock:
-                    brain = Brain(bridge.brain.state, bridge.brain.changed_ms)
+                    brain = Brain(bridge.brain.state, bridge.brain.changed_ms,
+                                  allowances['vitality'].get('remaining', -1),
+                                  allowances['mood'].get('remaining', -1))
                 now = brain.changed_ms if self.path.endswith('motion=off') else milliseconds()
                 body = core.frame(brain, now)
                 content_type = 'application/octet-stream'
@@ -233,6 +240,8 @@ def serve(port, core):
     with ThreadingHTTPServer(('127.0.0.1', port), Handler) as server:
         worker = threading.Thread(target=bridge.watch, args=(stopped,), daemon=True)
         worker.start()
+        quota_worker = threading.Thread(target=quota.watch, args=(stopped,), daemon=True)
+        quota_worker.start()
         print(f'http://127.0.0.1:{server.server_port}', flush=True)
         try:
             server.serve_forever()
@@ -247,10 +256,11 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('mode', choices=('serve', 'hooks', 'hook'))
     parser.add_argument('--port', type=int, default=8765)
+    parser.add_argument('--codex', default=BINARY, help='Codex executable for account allowance')
     args = parser.parse_args()
     if args.mode == 'serve':
         with tempfile.TemporaryDirectory(prefix='brain-in-glass-') as build_dir:
-            serve(args.port, Core(build_dir))
+            serve(args.port, Core(build_dir), Quota(args.codex))
     elif args.mode == 'hooks':
         print(json.dumps(hook_config(), indent=2))
     else:
