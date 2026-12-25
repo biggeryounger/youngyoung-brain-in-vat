@@ -112,7 +112,7 @@ std::string runCompletion(const std::string& runner, const std::string& model,
                           const std::atomic<bool>& stopping, std::chrono::milliseconds timeout,
                           const std::function<void(const std::string&)>& streamed) {
     std::vector<std::string> arguments{
-        runner, "-m", model, "-t", "4", "-c", "1280", "-n", "440",
+        runner, "-m", model, "-t", "4", "-c", "1536", "-n", "560",
         "--temp", "0.6", "--top-p", "0.95", "--top-k", "20",
         "-ngl", "0", "--no-conversation", "--no-display-prompt", "--simple-io",
         "--no-warmup", "--grammar", grammar, "-p", prompt,

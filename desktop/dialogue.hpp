@@ -54,7 +54,7 @@ struct DialogueInput {
 class Dialogue {
 public:
     Dialogue(std::string runner, std::string model,
-             std::chrono::milliseconds timeout = std::chrono::seconds(12));
+             std::chrono::milliseconds timeout = std::chrono::seconds(15));
     ~Dialogue();
     Dialogue(const Dialogue&) = delete;
     Dialogue& operator=(const Dialogue&) = delete;
