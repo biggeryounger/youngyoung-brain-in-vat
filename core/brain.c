@@ -53,8 +53,9 @@ void brain_scanline(const Brain *brain, uint32_t now_ms, unsigned y,
     uint32_t elapsed = now_ms - brain->changed_ms;
     unsigned period = brain->state == BRAIN_RUNNING ? 1500 : 4800;
     int vitality = brain->vitality < 0 ? 60 : brain->vitality;
+    unsigned phase = brain_day_phase(brain->hour);
     int mood = brain->mood < 0 ? 60 : brain->mood;
-    period += (100 - vitality) * 25;
+    period += (100 - vitality) * 25 + (phase == 2 ? 1700 : 0);
     int center_y = 68 + (100 - mood) / 14
                    - (int)triangle(elapsed, period, 3 + vitality / 20);
     uint16_t color = colors[brain->state];
@@ -135,6 +136,13 @@ void brain_scanline(const Brain *brain, uint32_t now_ms, unsigned y,
                 }
             }
         }
+        if (phase != 1) {
+            unsigned brightness = phase == 0 ? 89 : 66;
+            unsigned red = (pixel >> 11) * brightness / 100;
+            unsigned green = ((pixel >> 5) & 63) * brightness / 100;
+            unsigned blue = pixel & 31;
+            pixel = (red << 11) | (green << 5) | blue;
+        }
         pixels[x] = pixel;
     }
 }
@@ -178,4 +186,15 @@ void brain_feed(Brain *brain, uint32_t now_ms)
         brain->feed_count++;
     }
     brain->fed_ms = now_ms;
+}
+
+unsigned brain_day_phase(unsigned hour)
+{
+    if (hour >= 6 && hour < 10) {
+        return 0;
+    }
+    if (hour >= 10 && hour < 20) {
+        return 1;
+    }
+    return 2;
 }

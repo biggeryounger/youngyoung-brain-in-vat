@@ -6,6 +6,8 @@ import subprocess
 import threading
 import time
 
+import storage
+
 BINARY = '/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex'
 WINDOWS = {'vitality': 300, 'mood': 10080}
 REFRESH_SECONDS = 60
@@ -63,25 +65,54 @@ def map_windows(result, now):
 
 
 class Quota:
-    def __init__(self, binary):
+    def __init__(self, binary, path):
         self.binary = Path(binary)
+        self.path = path
         self.values = {}
+        for name, value in storage.read(path).items():
+            if (name in WINDOWS and isinstance(value, dict)
+                    and type(value.get('remaining')) is int and 0 <= value['remaining'] <= 100
+                    and type(value.get('updatedAt')) is int
+                    and (value.get('resetsAt') is None or type(value['resetsAt']) is int)):
+                self.values[name] = {**value, 'resetsAt': value.get('resetsAt')}
+        self.online = True
+        self.generation = 0
+        self.wake = threading.Event()
         self.available = set()
         self.lock = threading.Lock()
 
+    def set_online(self, online):
+        with self.lock:
+            if self.online != online:
+                self.online = online
+                self.generation += 1
+                self.available.clear()
+                self.wake.set()
+
     def refresh(self):
+        with self.lock:
+            if not self.online:
+                return
+            generation = self.generation
         try:
             update = map_windows(read_account_limits(self.binary), int(time.time()))
         except (OSError, ValueError, TypeError, AttributeError, RuntimeError):
             update = {}
         with self.lock:
-            self.values.update(update)
-            self.available = set(update)
+            if generation == self.generation:
+                self.values.update(update)
+                self.available = set(update)
+                if update:
+                    try:
+                        storage.write(self.path, self.values)
+                    except OSError:
+                        pass
 
     def watch(self, stopped):
         while not stopped.is_set():
+            self.wake.clear()
             self.refresh()
-            stopped.wait(REFRESH_SECONDS)
+            self.wake.wait(REFRESH_SECONDS)
 
     def snapshot(self, now):
         with self.lock:

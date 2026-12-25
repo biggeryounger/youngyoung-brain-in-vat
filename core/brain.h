@@ -19,6 +19,7 @@ typedef struct {
     int8_t mood;
     uint32_t fed_ms;
     uint32_t feed_count;
+    uint8_t hour;
 } Brain;
 
 const char *brain_state_name(BrainState state);
@@ -39,5 +40,6 @@ typedef struct {
 
 BrainAction brain_button(BrainButton *button, BrainButtonEvent event, uint32_t now_ms);
 void brain_feed(Brain *brain, uint32_t now_ms);
+unsigned brain_day_phase(unsigned hour);
 
 #endif

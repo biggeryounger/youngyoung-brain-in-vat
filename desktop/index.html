@@ -29,6 +29,20 @@
   <button id="button" type="button" aria-describedby="button-help">模拟按键</button>
   <p id="button-help">单击投喂，双击打开 Codex</p>
   <p id="button-result" aria-live="polite"></p>
+  <details>
+    <summary>昼夜和断连测试</summary>
+    <p><label for="clock">时钟</label>
+      <select id="clock">
+        <option value="local">本地时钟</option>
+        <option value="7">07:00 · 早晨</option>
+        <option value="13">13:00 · 白天</option>
+        <option value="22">22:00 · 夜晚</option>
+      </select>
+      <output id="phase"></output>
+    </p>
+    <button id="link" type="button" disabled>断开 Codex 连接</button>
+    <p id="test-result" aria-live="polite"></p>
+  </details>
 </main>
 <script>
 const labels = {
@@ -46,6 +60,27 @@ let event = null;
 let quota = {};
 const button = document.querySelector('#button');
 const buttonResult = document.querySelector('#button-result');
+const clock = document.querySelector('#clock');
+const phase = document.querySelector('#phase');
+const link = document.querySelector('#link');
+const testResult = document.querySelector('#test-result');
+let linkEnabled = true;
+
+async function updateTest(path, control) {
+  control.disabled = true;
+  try {
+    const response = await fetch(path, {method: 'POST', signal: AbortSignal.timeout(3000)});
+    if (!response.ok) throw new Error('Test control unavailable');
+    testResult.textContent = '';
+  } catch {
+    testResult.textContent = '设置未更新';
+  } finally {
+    control.disabled = false;
+  }
+}
+
+clock.addEventListener('change', () => updateTest('/clock/' + clock.value, clock));
+link.addEventListener('click', () => updateTest('/link/' + (linkEnabled ? 'off' : 'on'), link));
 let buttonRequests = Promise.resolve();
 let presses = null;
 
@@ -105,8 +140,14 @@ async function pollStatus() {
     live = snapshot.state;
     event = snapshot.event;
     quota = snapshot.quota;
+    linkEnabled = snapshot.linkEnabled;
+    if (!clock.disabled) clock.value = snapshot.clockOverride ?? 'local';
+    link.textContent = linkEnabled ? '断开 Codex 连接' : '恢复 Codex 连接';
+    link.disabled = false;
+    phase.textContent = ['早晨', '白天', '夜晚'][snapshot.dayPhase];
     const message = '已投喂 ' + snapshot.feedCount + ' 次'
-      + (snapshot.openResult === 'failed' ? ' · 打开 Codex 失败' : '');
+      + (snapshot.openResult === 'failed' ? ' · 打开 Codex 失败' : '')
+      + (snapshot.saveFailed ? ' · 存档失败' : '');
     if (buttonResult.textContent !== message) buttonResult.textContent = message;
   } catch {
     live = 'disconnected';
@@ -116,7 +157,7 @@ async function pollStatus() {
   renderQuota();
   const caption = labels[live] + ' · ' + live;
   if (caption !== status.textContent) status.textContent = caption;
-  connection.textContent = live === 'disconnected' ? '等待 Codex 桌面应用'
+  connection.textContent = live === 'disconnected' ? (linkEnabled ? '等待 Codex 桌面应用' : 'Codex 连接已断开')
     : event ? '已收到 Codex 会话事件' : '已发现 Codex，等待会话事件';
   setTimeout(pollStatus, 180);
 }

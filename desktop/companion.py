@@ -14,6 +14,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from quota import BINARY, Quota
+import storage
 
 HOOKS = {
     'SessionStart': 'idle',
@@ -94,7 +95,7 @@ def hook_config():
 class Brain(ctypes.Structure):
     _fields_ = [('state', ctypes.c_int), ('changed_ms', ctypes.c_uint32),
                 ('vitality', ctypes.c_int8), ('mood', ctypes.c_int8),
-                ('fed_ms', ctypes.c_uint32), ('feed_count', ctypes.c_uint32)]
+                ('fed_ms', ctypes.c_uint32), ('feed_count', ctypes.c_uint32), ('hour', ctypes.c_uint8)]
 
 
 class Button(ctypes.Structure):
@@ -121,6 +122,8 @@ class Core:
         self.lib.brain_button.restype = ctypes.c_int
         self.lib.brain_feed.argtypes = [ctypes.POINTER(Brain), ctypes.c_uint32]
         self.lib.brain_feed.restype = None
+        self.lib.brain_day_phase.argtypes = [ctypes.c_uint]
+        self.lib.brain_day_phase.restype = ctypes.c_uint
         self.lib.brain_scanline.restype = None
         self.names = []
         while name := self.lib.brain_state_name(len(self.names)):
@@ -140,9 +143,17 @@ def milliseconds():
 
 
 class Bridge:
-    def __init__(self, core):
+    def __init__(self, core, save):
         self.core = core
         self.brain = Brain(core.names.index('disconnected'), milliseconds(), -1, -1)
+        self.save = save
+        count = storage.read(save).get('feedCount')
+        if type(count) is int and 0 <= count <= 0xffffffff:
+            self.brain.feed_count = count
+            self.brain.fed_ms = (milliseconds() - 1000) & 0xffffffff
+        self.save_failed = False
+        self.link_enabled = True
+        self.clock = None
         self.lock = threading.Lock()
         self.started = time.time_ns()
         self.snapshot = {'version': 1, 'state': 'disconnected', 'sessionId': None, 'sequence': 0}
@@ -158,6 +169,11 @@ class Bridge:
             action = self.core.lib.brain_button(self.button, event, now)
             if action == 1:
                 self.core.lib.brain_feed(self.brain, now)
+                try:
+                    storage.write(self.save, {'feedCount': self.brain.feed_count})
+                    self.save_failed = False
+                except OSError:
+                    self.save_failed = True
         if action == 2:
             try:
                 subprocess.run(['/usr/bin/open', '-b', 'com.openai.codex'], check=True,
@@ -168,8 +184,24 @@ class Bridge:
             with self.lock:
                 self.open_result = result
 
-    def update(self, running, event):
+    def current_hour(self):
+        return time.localtime().tm_hour if self.clock is None else self.clock
+
+    def set_link(self, enabled):
         with self.lock:
+            if self.link_enabled == enabled:
+                return
+            self.link_enabled = enabled
+            self.started = time.time_ns()
+            self.hook_event = None
+            if not enabled:
+                self.app_running = False
+                self.set_state('disconnected', None)
+
+    def update(self, running, event, quota):
+        with self.lock:
+            running = running and self.link_enabled
+            quota.set_online(running)
             if not running:
                 self.started = time.time_ns()
                 self.set_state('disconnected', None)
@@ -198,7 +230,7 @@ class Bridge:
                 'sequence': self.snapshot['sequence'] + 1,
             }
 
-    def watch(self, stopped):
+    def watch(self, stopped, quota):
         running = False
         next_probe = 0
         while not stopped.is_set():
@@ -215,20 +247,20 @@ class Bridge:
             event = None
             if running:
                 try:
-                    candidate = json.loads(EVENT.read_text())
+                    candidate = json.loads(self.save.with_name(EVENT.name).read_text())
                     if (candidate['state'] in self.core.names and type(candidate['sequence']) is int
                             and isinstance(candidate['sessionId'], str)
                             and candidate['event'] in HOOKS):
                         event = candidate
                 except (OSError, ValueError, TypeError, KeyError):
                     pass
-            self.update(running, event)
+            self.update(running, event, quota)
             self.button_event(0)
             stopped.wait(0.04)
 
 
-def serve(port, core, quota):
-    bridge = Bridge(core)
+def serve(port, core, quota, save):
+    bridge = Bridge(core, save)
     stopped = threading.Event()
 
     class Handler(BaseHTTPRequestHandler):
@@ -244,7 +276,11 @@ def serve(port, core, quota):
                     body = json.dumps({**bridge.snapshot, 'event': bridge.hook_event,
                                        'quota': quota.snapshot(int(time.time())),
                                        'feedCount': bridge.brain.feed_count,
-                                       'openResult': bridge.open_result}).encode()
+                                       'openResult': bridge.open_result,
+                                       'saveFailed': bridge.save_failed,
+                                       'linkEnabled': bridge.link_enabled,
+                                       'clockOverride': bridge.clock,
+                                       'dayPhase': core.lib.brain_day_phase(bridge.current_hour())}).encode()
                 content_type = 'application/json'
             elif self.path in ('/frame', '/frame?motion=off'):
                 allowances = quota.snapshot(int(time.time()))
@@ -252,7 +288,7 @@ def serve(port, core, quota):
                     brain = Brain(bridge.brain.state, bridge.brain.changed_ms,
                                   allowances['vitality'].get('remaining', -1),
                                   allowances['mood'].get('remaining', -1),
-                                  bridge.brain.fed_ms, bridge.brain.feed_count)
+                                  bridge.brain.fed_ms, bridge.brain.feed_count, bridge.current_hour())
                 now = brain.changed_ms if self.path.endswith('motion=off') else milliseconds()
                 body = core.frame(brain, now)
                 content_type = 'application/octet-stream'
@@ -272,10 +308,19 @@ def serve(port, core, quota):
                 self.send_error(403)
                 return
             commands = {'/button/down': 1, '/button/up': 2, '/button/cancel': 3}
-            if self.path not in commands:
+            if self.path in commands:
+                bridge.button_event(commands[self.path])
+            elif self.path in ('/link/off', '/link/on'):
+                bridge.set_link(self.path == '/link/on')
+            elif self.path == '/clock/local':
+                with bridge.lock:
+                    bridge.clock = None
+            elif self.path.startswith('/clock/') and self.path[7:] in {str(hour) for hour in range(24)}:
+                with bridge.lock:
+                    bridge.clock = int(self.path[7:])
+            else:
                 self.send_error(404)
                 return
-            bridge.button_event(commands[self.path])
             self.send_response(204)
             self.end_headers()
 
@@ -283,7 +328,7 @@ def serve(port, core, quota):
             pass
 
     with ThreadingHTTPServer(('127.0.0.1', port), Handler) as server:
-        worker = threading.Thread(target=bridge.watch, args=(stopped,), daemon=True)
+        worker = threading.Thread(target=bridge.watch, args=(stopped, quota), daemon=True)
         worker.start()
         quota_worker = threading.Thread(target=quota.watch, args=(stopped,), daemon=True)
         quota_worker.start()
@@ -294,6 +339,7 @@ def serve(port, core, quota):
             pass
         finally:
             stopped.set()
+            quota.wake.set()
             worker.join()
 
 
@@ -301,11 +347,13 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('mode', choices=('serve', 'hooks', 'hook'))
     parser.add_argument('--port', type=int, default=8765)
+    parser.add_argument('--data-dir', type=Path, default=DATA, help='local desktop save directory')
     parser.add_argument('--codex', default=BINARY, help='Codex executable for account allowance')
     args = parser.parse_args()
     if args.mode == 'serve':
         with tempfile.TemporaryDirectory(prefix='brain-in-glass-') as build_dir:
-            serve(args.port, Core(build_dir), Quota(args.codex))
+            serve(args.port, Core(build_dir), Quota(args.codex, args.data_dir / 'quota.json'),
+                  args.data_dir / 'play.json')
     elif args.mode == 'hooks':
         print(json.dumps(hook_config(), indent=2))
     else:
