@@ -114,6 +114,16 @@ ESP-SR 的 MultiNet 已核实支持 ESP32-S3 上的离线中文命令词识别�
 | ESP32 音频适配 | 硬件阶段确认所用音频器件后，复用 ESP-IDF 音频外设驱动与 ESP-SR 的 AFE、MultiNet，再把设备端录音与电脑端共用的交互状态机接起来。MultiNet 用于有限中文命令词。 [ESP-IDF I²S](https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/api-reference/peripherals/i2s.html) · [ESP-SR AFE](https://github.com/espressif/esp-sr/blob/master/docs/en/audio_front_end/README.rst) · [MultiNet](https://github.com/espressif/esp-sr/blob/master/docs/zh_CN/speech_command_recognition/README.rst) | 需在已购开发板核对外设驱动、音频前端和识别模型能否一起运行。自由短句识别及中文语音效果仍需单独验证。 |
 | 生命感与阶段 3 | 借鉴 Pocket Tank 的低频决策、持续渲染及持久化分层。阶段 3 可试用闭词表决定联想路径和句式，再由本项目调度已具备的发声素材。 [Pocket Tank 架构](https://github.com/mediacutlet/pocket-tank#how-its-put-together) · [许可说明](https://github.com/mediacutlet/pocket-tank#license) | 当前上游主分支声明非商业许可。借鉴架构，复用代码、模型和素材前核对具体版本许可。上游经验无法验证本项目的中文识别或端到端语音延迟。 |
 
+### 小智音频代码的复用范围
+
+小智固件通过麦克风采集音频，经板端处理和 Opus 编码后发送到服务端，再解码并播放服务端返回的音频。缸中之脑采用本地 PCM 录放路径，在线会话继续由电脑处理语音，设备只交换 Agent 状态、受限文本和按键事件。[小智音频服务](https://github.com/78/xiaozhi-esp32/blob/main/main/audio/audio_service.h) · [语音协议](https://github.com/78/xiaozhi-esp32/blob/main/docs/websocket.md)
+
+1. **P0 桌面试玩**：通过 SDL2 采集和播放 PCM。机械复述使用本轮录音做分段、停顿和轻度失真。概念呓语与矫正接本地中文识别，联想路径和回应由共用核心决定。整个试玩可在断网条件下运行。
+2. **T01–T02 实机适配**：以已购 ESP32-S3 N16R8 和实物音频外设为准。参考小智 BOX-3 的编解码器分层和音频任务调度，按实际器件选择驱动、接口、引脚和缓冲格式。先跑通麦克风到扬声器的本地 PCM 闭环，再评估是否按需移植兼容的采集、播放或 AFE 代码。MultiNet 输出有限短语 ID，由平台层映射到共用意象和矫正事件。[小智 BOX-3 板级实现](https://github.com/78/xiaozhi-esp32/tree/main/main/boards/espressif/esp32-s3-box-3) · [AFE 音频实现](https://github.com/78/xiaozhi-esp32/blob/main/main/audio/engines/afe_audio_engine.cc)
+3. **阶段 3 本地对话**：独立验证中文输入覆盖、词汇约束、生成及播报延迟、模型与屏幕并发时的内存峰值。小智服务端语音闭环可作为联网对照，阶段 3 仍以纯离线实测为验收依据。
+
+移植时记录上游提交、引用文件及本地修改，随源码保留小智 MIT 版权和许可声明。第三方组件、模型和素材按各自许可核对。[小智固件许可证](https://github.com/78/xiaozhi-esp32/blob/main/LICENSE)
+
 ### P0 原生桌面模拟器
 
 优先验证 [LVGL 官方桌面模拟器模板](https://github.com/lvgl/lv_port_pc_vscode)。模板在 macOS 使用 SDL2，提供桌面窗口、显示驱动和构建配置。暂用可配置的 320 × 240 逻辑画布，可在电脑端放大显示。实机分辨率核实后再调整布局。用 SDL2 接入真实麦克风和扬声器；录音回合、机械复述和玩法规则由本项目接入模板。
@@ -146,5 +156,7 @@ ESP-SR 的 MultiNet 已核实支持 ESP32-S3 上的离线中文命令词识别�
 | 在线 P1–P2 | 接入已验证的桌面操作，测试前台窗口切换、空草稿、审批弹窗、按键重复和超时。电脑处理语音，硬件侧确认在线无麦克风数据进入应用且扬声器无输出。三种真实桌面动作均成功后才计为按键闭环通过。 |
 | 离线 P3–P4 | 验证两条成长进度可不同步、表达按权限解锁，以及冷启动和暗光下的行为。先测阶段 3 资源与词汇约束，再验收本地对话。观察设备静置 30 秒，检查微行为、液体耦合和沉底是否形成可感知的生命迹象。 |
 | 在线 P3–P5 | 验证文本延迟蹦字、敏感信息过滤、过载合并、免打扰及回落。注入重复和乱序消息并关闭电脑桥接，确认不触发陈旧动作。多 Agent 接入后只在明确绑定的会话上允许遥控，其他会话仅贡献聚合视觉提醒。 |
+
+T01–T02 在确认音频器件并接线后，关闭 Wi-Fi，依次验证实物录放、可辨认的机械复述、已配置短语的意象重组和词表外反馈。记录回应延迟、播放期间的串音误触发和声画并发时的内存峰值。接入 Agent 后，在录音和播放各进行一次模式切换，确认采集与播放停止，本轮缓存及迟到结果失效。
 
 上板记录 LCD 刷新耗时、音频欠载、最低内部堆与 PSRAM 余量、短语误触发率、重连回落耗时及断电恢复结果。体验验收以两点为准：离线呓语能否让人看出脑自己的联想，在线画面能否传达 Agent 的活动与等待而无需频繁查看电脑。
