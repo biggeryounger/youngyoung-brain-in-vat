@@ -1,5 +1,6 @@
 """Local macOS companion and Codex hook receiver."""
 import argparse
+import ctypes
 import hashlib
 import json
 import os
@@ -11,8 +12,8 @@ import tempfile
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlsplit
 
-STATES = ('idle', 'thinking', 'running', 'waiting', 'approval', 'success', 'error', 'disconnected')
 HOOKS = {
     'SessionStart': 'idle',
     'UserPromptSubmit': 'thinking',
@@ -26,6 +27,8 @@ HOOKS = {
 DATA = Path.home() / 'Library' / 'Application Support' / 'Brain in Glass'
 EVENT = DATA / 'session.json'
 PAGE = Path(__file__).with_name('index.html')
+CORE = PAGE.resolve().parents[1] / 'core'
+WIDTH, HEIGHT = 160, 128
 APP_QUERY = (
     'ObjC.import("AppKit"); '
     '$.NSRunningApplication.runningApplicationsWithBundleIdentifier("com.openai.codex").count'
@@ -61,14 +64,52 @@ def hook_config():
     }}
 
 
+class Brain(ctypes.Structure):
+    _fields_ = [('state', ctypes.c_int), ('changed_ms', ctypes.c_uint32)]
+
+
+class Core:
+    def __init__(self, build_dir):
+        library = Path(build_dir) / 'brain.dylib'
+        subprocess.run(['cc', '-std=c99', '-O2', '-dynamiclib', str(CORE / 'brain.c'),
+                        '-o', str(library)], check=True)
+        self.lib = ctypes.CDLL(str(library))
+        self.lib.brain_state_name.argtypes = [ctypes.c_int]
+        self.lib.brain_state_name.restype = ctypes.c_char_p
+        self.lib.brain_set_state.argtypes = [ctypes.POINTER(Brain), ctypes.c_int, ctypes.c_uint32]
+        self.lib.brain_tick.argtypes = [ctypes.POINTER(Brain), ctypes.c_uint32]
+        self.lib.brain_scanline.argtypes = [
+            ctypes.POINTER(Brain), ctypes.c_uint32, ctypes.c_uint, ctypes.POINTER(ctypes.c_uint16)
+        ]
+        self.lib.brain_set_state.restype = None
+        self.lib.brain_tick.restype = None
+        self.lib.brain_scanline.restype = None
+        self.names = []
+        while name := self.lib.brain_state_name(len(self.names)):
+            self.names.append(name.decode())
+
+    def frame(self, brain, now):
+        line = (ctypes.c_uint16 * WIDTH)()
+        frame = bytearray()
+        for y in range(HEIGHT):
+            self.lib.brain_scanline(brain, now, y, line)
+            frame.extend(bytes(line))
+        return frame
+
+
+def milliseconds():
+    return time.monotonic_ns() // 1_000_000 & 0xffffffff
+
+
 class Bridge:
-    def __init__(self):
+    def __init__(self, core):
+        self.core = core
+        self.brain = Brain(core.names.index('disconnected'), milliseconds())
         self.lock = threading.Lock()
         self.started = time.time_ns()
         self.snapshot = {'version': 1, 'state': 'disconnected', 'sessionId': None, 'sequence': 0}
         self.last_event = 0
         self.app_running = False
-        self.terminal_until = 0
 
     def update(self, running, event):
         with self.lock:
@@ -81,11 +122,15 @@ class Bridge:
             if running and event and event['sequence'] > max(self.started, self.last_event):
                 self.last_event = event['sequence']
                 self.set_state(event['state'], event['sessionId'])
-                self.terminal_until = time.monotonic() + 2
-            elif self.snapshot['state'] in ('success', 'error') and time.monotonic() >= self.terminal_until:
-                self.set_state('idle', self.snapshot['sessionId'])
+            self.core.lib.brain_tick(self.brain, milliseconds())
+            self.publish(self.snapshot['sessionId'])
 
     def set_state(self, state, session):
+        self.core.lib.brain_set_state(self.brain, self.core.names.index(state), milliseconds())
+        self.publish(session)
+
+    def publish(self, session):
+        state = self.core.names[self.brain.state]
         if (state, session) != (self.snapshot['state'], self.snapshot['sessionId']):
             self.snapshot = {
                 'version': 1,
@@ -108,7 +153,7 @@ class Bridge:
             if running:
                 try:
                     candidate = json.loads(EVENT.read_text())
-                    if (candidate['state'] in STATES and type(candidate['sequence']) is int
+                    if (candidate['state'] in self.core.names and type(candidate['sequence']) is int
                             and isinstance(candidate['sessionId'], str)):
                         event = candidate
                 except (OSError, ValueError, TypeError, KeyError):
@@ -117,8 +162,8 @@ class Bridge:
             stopped.wait(0.75)
 
 
-def serve(port):
-    bridge = Bridge()
+def serve(port, core):
+    bridge = Bridge(core)
     stopped = threading.Event()
 
     class Handler(BaseHTTPRequestHandler):
@@ -126,13 +171,33 @@ def serve(port):
             if self.headers.get('Host') != f'127.0.0.1:{self.server.server_port}':
                 self.send_error(403)
                 return
-            if self.path == '/':
+            request = urlsplit(self.path)
+            if request.path == '/':
                 body = PAGE.read_bytes()
                 content_type = 'text/html; charset=utf-8'
-            elif self.path == '/status':
+            elif request.path == '/status':
                 with bridge.lock:
-                    body = json.dumps(bridge.snapshot).encode()
+                    body = json.dumps({**bridge.snapshot, 'states': core.names}).encode()
                 content_type = 'application/json'
+            elif request.path == '/frame':
+                query = parse_qs(request.query)
+                state = query.get('state', ['live'])[0]
+                if state == 'live':
+                    with bridge.lock:
+                        brain = Brain(bridge.brain.state, bridge.brain.changed_ms)
+                    now = milliseconds()
+                elif state in core.names:
+                    try:
+                        now = max(0, min(int(query.get('elapsed', ['0'])[0]), 0xffffffff))
+                    except ValueError:
+                        self.send_error(400)
+                        return
+                    brain = Brain(core.names.index(state), 0)
+                else:
+                    self.send_error(400)
+                    return
+                body = core.frame(brain, now)
+                content_type = 'application/octet-stream'
             else:
                 self.send_error(404)
                 return
@@ -165,7 +230,8 @@ if __name__ == '__main__':
     parser.add_argument('--port', type=int, default=8765)
     args = parser.parse_args()
     if args.mode == 'serve':
-        serve(args.port)
+        with tempfile.TemporaryDirectory(prefix='brain-in-glass-') as build_dir:
+            serve(args.port, Core(build_dir))
     elif args.mode == 'hooks':
         print(json.dumps(hook_config(), indent=2))
     else:

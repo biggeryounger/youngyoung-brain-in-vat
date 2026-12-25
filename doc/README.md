@@ -16,8 +16,12 @@
 ## D01 · macOS 桌面试玩
 
 从仓库根目录运行 `python3 desktop/companion.py serve`，在浏览器打开终端显示的
-`http://127.0.0.1:8765`。需要 macOS、Python 3.9 或更新版本和本机 Codex 桌面应用。
+`http://127.0.0.1:8765`。需要 macOS、Python 3.9 或更新版本、Xcode Command Line Tools 的 `cc` 和本机 Codex 桌面应用。
 如端口已占用，可加 `--port 8766`。
+
+启动时桌面桥接编译 [共享核心](../core/brain.c)。核心负责状态切换、完成与错误反馈的回落，
+并按扫描行输出 160 × 128 的 RGB565 像素。浏览器显示这些像素并提供试玩控件。
+尺寸是 D01 的模拟画布。后续 ESP32 直接编译同一源文件，按最终屏幕规格适配输出。
 
 打开 Codex 后，脑体应从「未连接」切到「平静漂浮」。应用启动通过 macOS
 应用进程检测。真实回合通过 Codex Hooks 接入：

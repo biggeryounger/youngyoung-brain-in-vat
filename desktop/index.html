@@ -8,36 +8,13 @@
   body { margin: 0; background: #0c1218; color: #e4edeb; font: 16px system-ui; }
   main { margin: auto; max-width: 600px; padding: 32px 20px; }
   h1 { font-size: 24px; font-weight: 600; }
-  .tank { --glow: #83c3b1; position: relative; display: grid; place-items: center;
-    min-height: 330px; overflow: hidden; border: 1px solid #48616a;
-    border-radius: 80px 80px 44px 44px; background: radial-gradient(ellipse at 50% 85%, #214748, #141f28 68%);
-  }
-  .brain { display: flex; width: 184px; height: 122px; animation: float 5s ease-in-out infinite; }
-  .lobe { flex: 1; border: 2px solid var(--glow); border-radius: 65% 45% 45% 55%;
-    background: repeating-radial-gradient(ellipse at 37% 60%, transparent 0 10px, var(--glow) 11px 12px, transparent 13px 18px);
-    box-shadow: 0 0 28px color-mix(in srgb, var(--glow), transparent 50%); }
-  .lobe + .lobe { transform: scaleX(-1); }
-  .thinking { --glow: #a49dff } .running { --glow: #4ce3dd }
-  .waiting { --glow: #f4d275 } .approval { --glow: #ffa46b }
-  .success { --glow: #86f1a0 } .error { --glow: #ff7984 }
-  .disconnected { --glow: #758987 }
-  .thinking .lobe { animation: pulse 2s infinite; }
-  .running .brain { animation-duration: 1.5s; }
-  .waiting .lobe { animation: pulse 3s infinite; }
-  .success .lobe { animation: expand 1s ease-out; }
-  .error .lobe { animation: pulse .35s 2; }
-  @keyframes float { 50% { transform: translateY(-14px) } }
-  @keyframes pulse { 50% { opacity: .45 } }
-  @keyframes expand { 100% { box-shadow: 0 0 0 26px transparent } }
-  @media (prefers-reduced-motion: reduce) { .tank * { animation: none !important } }
+  canvas { display: block; width: min(100%, 480px); image-rendering: pixelated; background: #080c10; }
   label, output { display: block; margin-top: 16px; }
   select { padding: 6px; background: #1c2830; color: inherit; border: 1px solid #59717a; border-radius: 5px; }
 </style>
 <main>
   <h1>缸中之脑</h1>
-  <div id="tank" class="tank disconnected" aria-hidden="true">
-    <div class="brain"><span class="lobe"></span><span class="lobe"></span></div>
-  </div>
+  <canvas id="screen" width="160" height="128" aria-label="缸中之脑模拟屏幕"></canvas>
   <output id="status" aria-live="polite">未连接 · disconnected</output>
   <label>状态来源
     <select id="source"><option value="live">Codex 桌面</option></select>
@@ -49,36 +26,64 @@ const labels = {
   approval: '请回到 Codex 确认', success: '回合完成', error: '出现错误', disconnected: '未连接'
 };
 const source = document.querySelector('#source');
-const tank = document.querySelector('#tank');
 const status = document.querySelector('#status');
+const screen = document.querySelector('#screen');
+const context = screen.getContext('2d');
+const image = context.createImageData(screen.width, screen.height);
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+let selectedAt = performance.now();
 let live = 'disconnected';
-for (const [state, label] of Object.entries(labels)) {
-  source.add(new Option('模拟 · ' + label + ' · ' + state, state));
+
+async function get(path) {
+  const response = await fetch(path, {signal: AbortSignal.timeout(2500)});
+  if (!response.ok) throw new Error('Bridge unavailable');
+  return response;
 }
 
-function render() {
-  const state = source.value === 'live' ? live : source.value;
-  const caption = labels[state] + ' · ' + state;
-  if (status.textContent !== caption) {
-    tank.className = 'tank ' + state;
-    status.textContent = caption;
-  }
-}
-
-async function poll() {
+async function pollStatus() {
   try {
-    const response = await fetch('/status', {signal: AbortSignal.timeout(2500)});
-    if (!response.ok) throw new Error('Status unavailable');
-    const snapshot = await response.json();
-    live = snapshot.version === 1 && Object.hasOwn(labels, snapshot.state)
-      ? snapshot.state : 'disconnected';
+    const snapshot = await (await get('/status')).json();
+    live = snapshot.state;
+    if (source.options.length === 1) {
+      for (const state of snapshot.states) {
+        source.add(new Option('模拟 · ' + labels[state] + ' · ' + state, state));
+      }
+    }
   } catch {
     live = 'disconnected';
   }
-  render();
-  setTimeout(poll, 500);
+  setTimeout(pollStatus, 500);
 }
-source.addEventListener('change', render);
-poll();
+
+async function draw() {
+  const selected = source.value;
+  const now = reducedMotion.matches ? 0 : Math.floor(performance.now() - selectedAt);
+  const requested = reducedMotion.matches && selected === 'live' ? live : selected;
+  try {
+    const response = await get('/frame?state=' + requested + '&elapsed=' + now);
+    const pixels = new DataView(await response.arrayBuffer());
+    if (pixels.byteLength !== screen.width * screen.height * 2) throw new Error('Invalid frame');
+    if (selected === source.value) {
+      for (let i = 0; i < pixels.byteLength / 2; i++) {
+        const pixel = pixels.getUint16(i * 2, true);
+        image.data[i * 4] = ((pixel >> 11) & 31) * 255 / 31;
+        image.data[i * 4 + 1] = ((pixel >> 5) & 63) * 255 / 63;
+        image.data[i * 4 + 2] = (pixel & 31) * 255 / 31;
+        image.data[i * 4 + 3] = 255;
+      }
+      context.putImageData(image, 0, 0);
+    }
+  } catch {
+    context.clearRect(0, 0, screen.width, screen.height);
+    live = 'disconnected';
+  }
+  const state = source.value === 'live' ? live : source.value;
+  const caption = labels[state] + ' · ' + state;
+  if (caption !== status.textContent) status.textContent = caption;
+  setTimeout(draw, 80);
+}
+
+source.addEventListener('change', () => { selectedAt = performance.now(); });
+pollStatus();
+draw();
 </script>
-</html>
