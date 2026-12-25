@@ -110,6 +110,13 @@ void brain_scanline(const Brain *brain, uint32_t now_ms, unsigned y,
                 pixel = color;
             }
         }
+        uint32_t fed_ago = now_ms - brain->fed_ms;
+        if (brain->feed_count && fed_ago < 850) {
+            int mote_y = 101 - (int)(fed_ago / 18);
+            if (ellipse(dx + 5, (int)y - mote_y, 3, 3)) {
+                pixel = 0xff11;
+            }
+        }
         if ((unsigned)sprite_x < SPRITE_WIDTH && (unsigned)sprite_y < SPRITE_HEIGHT) {
             uint8_t index = sprite_indices[sprite_y][sprite_x];
             if (index) {
@@ -130,4 +137,45 @@ void brain_scanline(const Brain *brain, uint32_t now_ms, unsigned y,
         }
         pixels[x] = pixel;
     }
+}
+
+BrainAction brain_button(BrainButton *button, BrainButtonEvent event, uint32_t now_ms)
+{
+    const uint32_t double_ms = 320;
+    const uint32_t long_ms = 480;
+    if (event == BRAIN_BUTTON_CANCEL) {
+        button->pressed = 0;
+        button->pending = 0;
+        return BRAIN_NO_ACTION;
+    }
+    if (event == BRAIN_BUTTON_DOWN && !button->pressed) {
+        button->pressed = 1;
+        button->pressed_ms = now_ms;
+    }
+    if (event == BRAIN_BUTTON_UP && button->pressed) {
+        button->pressed = 0;
+        if (now_ms - button->pressed_ms < long_ms) {
+            if (button->pending && button->pressed_ms - button->released_ms <= double_ms) {
+                button->pending = 0;
+                return BRAIN_OPEN_CODEX;
+            }
+            button->pending = 1;
+            button->released_ms = now_ms;
+        }
+    }
+    if (button->pending && now_ms - button->released_ms > double_ms
+        && (!button->pressed || button->pressed_ms - button->released_ms > double_ms
+            || now_ms - button->pressed_ms >= long_ms)) {
+        button->pending = 0;
+        return BRAIN_FEED;
+    }
+    return BRAIN_NO_ACTION;
+}
+
+void brain_feed(Brain *brain, uint32_t now_ms)
+{
+    if (brain->feed_count < UINT32_MAX) {
+        brain->feed_count++;
+    }
+    brain->fed_ms = now_ms;
 }

@@ -13,6 +13,7 @@
   dl { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; }
   dl div { border: 1px solid #30464d; border-radius: 8px; padding: 12px; }
   dt { color: #a6bdbb; font-size: 14px; }
+  button { touch-action: none; padding: 10px 16px; margin-top: 8px; font: inherit; }
   dd { margin: 4px 0 0; font-variant-numeric: tabular-nums; }
   #connection { color: #a6bdbb; font-size: 14px; }
 </style>
@@ -25,6 +26,9 @@
     <div><dt>活力 · 五小时</dt><dd id="vitality">不可用</dd></div>
     <div><dt>心情 · 每周</dt><dd id="mood">不可用</dd></div>
   </dl>
+  <button id="button" type="button" aria-describedby="button-help">模拟按键</button>
+  <p id="button-help">单击投喂，双击打开 Codex</p>
+  <p id="button-result" aria-live="polite"></p>
 </main>
 <script>
 const labels = {
@@ -40,6 +44,46 @@ const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 let live = 'disconnected';
 let event = null;
 let quota = {};
+const button = document.querySelector('#button');
+const buttonResult = document.querySelector('#button-result');
+let buttonRequests = Promise.resolve();
+let presses = null;
+
+function sendButton(event) {
+  buttonRequests = buttonRequests.then(async () => {
+    const response = await fetch('/button/' + event, {
+      method: 'POST', signal: AbortSignal.timeout(6000)
+    });
+    if (!response.ok) throw new Error('Button unavailable');
+  }).catch(() => { buttonResult.textContent = '按键暂不可用'; });
+}
+
+function finishPress(identity, event) {
+  if (presses !== identity) return;
+  presses = null;
+  sendButton(event);
+}
+
+button.addEventListener('pointerdown', event => {
+  if (event.button !== 0 || presses !== null) return;
+  presses = event.pointerId;
+  button.setPointerCapture(event.pointerId);
+  sendButton('down');
+});
+button.addEventListener('pointerup', event => finishPress(event.pointerId, 'up'));
+button.addEventListener('lostpointercapture', event => finishPress(event.pointerId, 'cancel'));
+button.addEventListener('keydown', event => {
+  if (event.key !== ' ' && event.key !== 'Enter') return;
+  event.preventDefault();
+  if (!event.repeat && presses === null) {
+    presses = event.key;
+    sendButton('down');
+  }
+});
+button.addEventListener('keyup', event => finishPress(event.key, 'up'));
+button.addEventListener('blur', () => {
+  if (presses !== null) finishPress(presses, 'cancel');
+});
 
 function renderQuota() {
   for (const name of ['vitality', 'mood']) {
@@ -61,6 +105,9 @@ async function pollStatus() {
     live = snapshot.state;
     event = snapshot.event;
     quota = snapshot.quota;
+    const message = '已投喂 ' + snapshot.feedCount + ' 次'
+      + (snapshot.openResult === 'failed' ? ' · 打开 Codex 失败' : '');
+    if (buttonResult.textContent !== message) buttonResult.textContent = message;
   } catch {
     live = 'disconnected';
     event = null;

@@ -93,7 +93,13 @@ def hook_config():
 
 class Brain(ctypes.Structure):
     _fields_ = [('state', ctypes.c_int), ('changed_ms', ctypes.c_uint32),
-                ('vitality', ctypes.c_int8), ('mood', ctypes.c_int8)]
+                ('vitality', ctypes.c_int8), ('mood', ctypes.c_int8),
+                ('fed_ms', ctypes.c_uint32), ('feed_count', ctypes.c_uint32)]
+
+
+class Button(ctypes.Structure):
+    _fields_ = [('pressed_ms', ctypes.c_uint32), ('released_ms', ctypes.c_uint32),
+                ('pressed', ctypes.c_uint8), ('pending', ctypes.c_uint8)]
 
 
 class Core:
@@ -111,6 +117,10 @@ class Core:
         ]
         self.lib.brain_set_state.restype = None
         self.lib.brain_tick.restype = None
+        self.lib.brain_button.argtypes = [ctypes.POINTER(Button), ctypes.c_int, ctypes.c_uint32]
+        self.lib.brain_button.restype = ctypes.c_int
+        self.lib.brain_feed.argtypes = [ctypes.POINTER(Brain), ctypes.c_uint32]
+        self.lib.brain_feed.restype = None
         self.lib.brain_scanline.restype = None
         self.names = []
         while name := self.lib.brain_state_name(len(self.names)):
@@ -139,6 +149,24 @@ class Bridge:
         self.last_event = 0
         self.app_running = False
         self.hook_event = None
+        self.button = Button()
+        self.open_result = None
+
+    def button_event(self, event):
+        with self.lock:
+            now = milliseconds()
+            action = self.core.lib.brain_button(self.button, event, now)
+            if action == 1:
+                self.core.lib.brain_feed(self.brain, now)
+        if action == 2:
+            try:
+                subprocess.run(['/usr/bin/open', '-b', 'com.openai.codex'], check=True,
+                               timeout=5, stderr=subprocess.DEVNULL)
+                result = 'opened'
+            except (OSError, subprocess.SubprocessError):
+                result = 'failed'
+            with self.lock:
+                self.open_result = result
 
     def update(self, running, event):
         with self.lock:
@@ -195,7 +223,8 @@ class Bridge:
                 except (OSError, ValueError, TypeError, KeyError):
                     pass
             self.update(running, event)
-            stopped.wait(0.06)
+            self.button_event(0)
+            stopped.wait(0.04)
 
 
 def serve(port, core, quota):
@@ -213,14 +242,17 @@ def serve(port, core, quota):
             elif self.path == '/status':
                 with bridge.lock:
                     body = json.dumps({**bridge.snapshot, 'event': bridge.hook_event,
-                                       'quota': quota.snapshot(int(time.time()))}).encode()
+                                       'quota': quota.snapshot(int(time.time())),
+                                       'feedCount': bridge.brain.feed_count,
+                                       'openResult': bridge.open_result}).encode()
                 content_type = 'application/json'
             elif self.path in ('/frame', '/frame?motion=off'):
                 allowances = quota.snapshot(int(time.time()))
                 with bridge.lock:
                     brain = Brain(bridge.brain.state, bridge.brain.changed_ms,
                                   allowances['vitality'].get('remaining', -1),
-                                  allowances['mood'].get('remaining', -1))
+                                  allowances['mood'].get('remaining', -1),
+                                  bridge.brain.fed_ms, bridge.brain.feed_count)
                 now = brain.changed_ms if self.path.endswith('motion=off') else milliseconds()
                 body = core.frame(brain, now)
                 content_type = 'application/octet-stream'
@@ -233,6 +265,19 @@ def serve(port, core, quota):
             self.send_header('Cache-Control', 'no-store')
             self.end_headers()
             self.wfile.write(body)
+
+        def do_POST(self):
+            authority = f'127.0.0.1:{self.server.server_port}'
+            if self.headers.get('Host') != authority or self.headers.get('Origin') != 'http://' + authority:
+                self.send_error(403)
+                return
+            commands = {'/button/down': 1, '/button/up': 2, '/button/cancel': 3}
+            if self.path not in commands:
+                self.send_error(404)
+                return
+            bridge.button_event(commands[self.path])
+            self.send_response(204)
+            self.end_headers()
 
         def log_message(self, *_args):
             pass
