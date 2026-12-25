@@ -52,8 +52,8 @@ int main() {
     const auto directory = std::filesystem::temp_directory_path() / "vat-diagnostics-test";
     std::error_code error;
     std::filesystem::remove_all(directory, error);
-    std::filesystem::create_directories(directory, error);
-    const auto path = (directory / "diagnostics.log").string();
+    // appendDiagnostics must create missing parent directories itself.
+    const auto path = (directory / "nested" / "diagnostics.log").string();
     const auto rotated = path + ".1";
 
     if (expect(appendDiagnostics(path, "第一轮\n"), "first append")) return 1;

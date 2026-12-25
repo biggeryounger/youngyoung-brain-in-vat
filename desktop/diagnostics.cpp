@@ -33,6 +33,11 @@ std::string formatDiagnostics(const DiagnosticsRecord& record) {
 bool appendDiagnostics(const std::string& path, const std::string& block, std::size_t maxBytes) {
     if (path.empty() || block.empty()) return false;
     std::error_code error;
+    const auto parent = std::filesystem::path(path).parent_path();
+    if (!parent.empty()) {
+        std::filesystem::create_directories(parent, error);
+        if (error) return false;
+    }
     if (std::filesystem::exists(path, error) && !error) {
         if (const auto size = std::filesystem::file_size(path, error); !error && size > maxBytes) {
             std::filesystem::rename(path, path + ".1", error);
