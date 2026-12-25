@@ -10,7 +10,7 @@ namespace vat {
 enum class Concept { water, cold, down, quiet, inside, light, count };
 enum class Care { feed, wake };
 enum class DayPhase { night, morning, day };
-enum class InputKind { speech, unclear };
+enum class InputKind { speech, unclear, requestedReplay };
 enum class ReplyKind { replay, association, murmur, accepted, silence };
 
 constexpr auto conceptCount = static_cast<unsigned>(Concept::count);
@@ -19,6 +19,12 @@ using Weights = std::array<std::array<unsigned, conceptCount>, conceptCount>;
 struct Settings {
     unsigned conceptsForAssociation = 2;
     unsigned correctionSeconds = 20;
+    unsigned ageScale = 1;
+};
+
+struct Path {
+    Concept start;
+    Concept end;
 };
 
 struct Snapshot {
@@ -32,17 +38,17 @@ struct Snapshot {
     std::optional<Care> lastCare;
     double careMultiplier = 1;
     Weights weights{};
+    std::optional<Path> lastAffirmedPath;
+    double affirmationMultiplier = 1;
+    unsigned nightRecoverySeconds = 0;
+    unsigned dayActivitySeconds = 0;
 };
 
 struct Speech {
     std::string_view words;
     std::optional<std::uint32_t> recording = std::nullopt;
     InputKind kind = InputKind::speech;
-};
-
-struct Path {
-    Concept start;
-    Concept end;
+    std::optional<std::uint64_t> capturedAt = std::nullopt;
 };
 
 struct Reply {
@@ -50,6 +56,7 @@ struct Reply {
     std::uint64_t id = 0;
     std::optional<std::uint32_t> recording = std::nullopt;
     std::optional<Path> path = std::nullopt;
+    bool correctionRetry = false;
 };
 
 class Brain {
@@ -61,6 +68,7 @@ public:
     void care(Care kind);
     Reply hear(const Speech& speech);
     void playbackFinished(std::uint64_t replyId);
+    bool correctionOpenAt(std::uint64_t capturedAt) const;
 
     DayPhase phase() const { return phase_; }
     unsigned physicalStage() const;
@@ -85,7 +93,6 @@ private:
     DayPhase phase_ = DayPhase::day;
     std::optional<Round> round_;
     std::uint64_t replyId_ = 0;
-    unsigned nightSeconds_ = 0;
 };
 
 } // namespace vat

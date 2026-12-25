@@ -12,3 +12,8 @@ if(BUILD_TESTING)
     target_link_libraries(vat_core_tests PRIVATE vat_core)
     add_test(NAME vat_core_tests COMMAND vat_core_tests)
 endif()
+
+option(VAT_DESKTOP "Build the macOS desktop simulator" OFF)
+if(VAT_DESKTOP)
+    add_subdirectory(desktop)
+endif()

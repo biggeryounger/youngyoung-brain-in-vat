@@ -2,13 +2,39 @@
 
 玩法基线见 [《缸中之脑玩法设计文档》V3.3](Brain-in-Glass-玩法设计文档-V3.3.md)。
 
-当前处于方案与任务规划阶段，实施顺序见 [任务计划](plan.md)。
+桌面模拟器的实施顺序见 [任务计划](plan.md)。
 
 ## 首轮实现范围（P0）
 
 - **离线**：初始阶段先机械复述玩家的输入。进入感知或情绪阶段后，通过概念词表、联想网络与呓语生成，用自己的意象重组输入。验证回应是否有可辨认的联想，而非随机拼接。
 - **在线**：接收 Agent 事件，将 `idle`、`thinking`、`running`、`waiting`、`approval`、`success`、`error`、`disconnected` 映射到视觉反馈。验证状态变化能否通过画面传达。
 - **共享规则**：两种模式共用同一个脑。Agent 会话激活时进入在线模式，设备不收音、不发声。会话结束或断线时自动回到离线，保留生命数据。
+
+## Mac 桌面模拟器（Apple Silicon）
+
+首次构建需要 CMake、Xcode Command Line Tools 和 SDL2。CMake 会下载固定版本的 LVGL、Whisper.cpp、sherpa-onnx、Noto Sans SC 字体和 Qwen3 对话模型。构建完成后，采集、识别、播放和推理全部在本机完成。首次完整构建包含约 484 MB 的对话模型和约 17 MB 的中文字体。
+
+```sh
+cmake -S . -B ../brain-in-glass-build -DCMAKE_BUILD_TYPE=Release -DVAT_DESKTOP=ON
+cmake --build ../brain-in-glass-build --parallel
+open "../brain-in-glass-build/desktop/Brain in Glass.app"
+```
+
+首次长按缸体底座按钮时允许使用麦克风。授权完成后重新长按说话。若权限被拒绝，在「系统设置 → 隐私与安全性 → 麦克风」中授权后重开。点击底座中央发光按钮。单击投喂，双击唤醒，长按约 0.6 秒后等待标题提示收音，然后说话，松开结束。试玩步骤：
+
+1. 新缸第一句起就是自由对话：按住说「你好呀」或「今天下雨了」，它先在诊断面板里思考，然后用中文短句回答（本地语音合成 + 机械音质感）。
+2. 连续追问试试上下文承接：说「窗外有雨」后再问「刚才说到哪里」，它会接着之前的话头回答。「不对」「没错」按普通对话处理，它会记得你的态度。
+3. 说「复述，下雨了」听它机械复述原声；说「投喂」「醒醒」照料它。
+4. 单击与双击按钮各几次，观察混合照料、脑体姿态和底座反馈。概念积累与联想网络转为隐形记忆：仍驱动成长阶段与回答风格（初生更懵懂短促，成熟后更自如），但不再发声词段。
+5. 关窗并重开，确认成长和属性仍然存在。会话历史只在本次运行内保留，重开后从新的一轮开始。
+
+开始试玩前可静置 30 秒，观察脑体呼吸、漂浮、偶发的神经亮点，以及液面和气泡的变化。底座状态灯会随收音、等待和回应变化，标题栏给出对应的中文状态。约 96 秒可看到晨光、白天和夜间。夜间漂浮减慢并恢复活力，照料叠加生存时间推动脑体发育，语音互动推动认知。
+
+缸体下方的诊断面板按轮次显示：识别文字、联想意象、模型是否启动、完整模型输入、思考和输出，以及回落原因与耗时；思考在生成过程中实时滚动，结束后保留完整记录。同样的内容追加写入 `~/Library/Logs/Brain in Glass/diagnostics.log`（超过 1 MB 自动轮转），便于回查验收证据。诊断信息只用于观测，不写入养成存档。
+
+运行 `ctest --test-dir ../brain-in-glass-build --output-on-failure` 可验证语音、合成、诊断与对话用例。回答为自由中文短句：使用带思考模式的 [Qwen3-0.6B Q4_K_M](https://huggingface.co/lmstudio-community/Qwen3-0.6B-GGUF)（量化的模型转换来自 LM Studio 社区仓库）和 [llama.cpp b13691](https://github.com/ggml-org/llama.cpp/releases/tag/b13691)，模型和运行器随 App 打包；GBNF 只约束回答长度与格式，词表闸门已移除。发声使用 macOS 自带的离线中文语音合成（`say`，优先 Tingting），合成片段统一套用机械滤波；合成失败时回落为含混咕哝。界面诊断文字使用 [Noto Sans SC](https://github.com/google/fonts/tree/main/ofl/notosanssc)（SIL OFL 1.1，许可随 App 打包）。运行中产生的玩家录音、识别结果和会话历史保留在内存中。
+
+养成数据保存在 `~/Library/Application Support/Brain in Glass/tank.json`。每次语音互动、定期和正常退出时保存，重开自动恢复，关窗期间生存时间暂停。损坏的存档会保留，标题栏会提示。
 
 ## 共用玩法核心（D09）
 
