@@ -9,30 +9,28 @@
   main { margin: auto; max-width: 600px; padding: 32px 20px; }
   h1 { font-size: 24px; font-weight: 600; }
   canvas { display: block; width: min(100%, 480px); image-rendering: pixelated; background: #080c10; }
-  label, output { display: block; margin-top: 16px; }
-  select { padding: 6px; background: #1c2830; color: inherit; border: 1px solid #59717a; border-radius: 5px; }
+  output { display: block; margin-top: 16px; }
+  #connection { color: #a6bdbb; font-size: 14px; }
 </style>
 <main>
   <h1>缸中之脑</h1>
   <canvas id="screen" width="160" height="128" aria-label="缸中之脑模拟屏幕"></canvas>
   <output id="status" aria-live="polite">未连接 · disconnected</output>
-  <label>状态来源
-    <select id="source"><option value="live">Codex 桌面</option></select>
-  </label>
+  <p id="connection"></p>
 </main>
 <script>
 const labels = {
   idle: '平静漂浮', thinking: '思考中', running: '执行中', waiting: '等待输入',
   approval: '请回到 Codex 确认', success: '回合完成', error: '出现错误', disconnected: '未连接'
 };
-const source = document.querySelector('#source');
+const connection = document.querySelector('#connection');
 const status = document.querySelector('#status');
 const screen = document.querySelector('#screen');
 const context = screen.getContext('2d');
 const image = context.createImageData(screen.width, screen.height);
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
-let selectedAt = performance.now();
 let live = 'disconnected';
+let event = null;
 
 async function get(path) {
   const response = await fetch(path, {signal: AbortSignal.timeout(2500)});
@@ -44,46 +42,37 @@ async function pollStatus() {
   try {
     const snapshot = await (await get('/status')).json();
     live = snapshot.state;
-    if (source.options.length === 1) {
-      for (const state of snapshot.states) {
-        source.add(new Option('模拟 · ' + labels[state] + ' · ' + state, state));
-      }
-    }
+    event = snapshot.event;
   } catch {
     live = 'disconnected';
+    event = null;
   }
-  setTimeout(pollStatus, 500);
+  const caption = labels[live] + ' · ' + live;
+  if (caption !== status.textContent) status.textContent = caption;
+  connection.textContent = live === 'disconnected' ? '等待 Codex 桌面应用'
+    : event ? '已收到 Codex 会话事件' : '已发现 Codex，等待会话事件';
+  setTimeout(pollStatus, 180);
 }
 
 async function draw() {
-  const selected = source.value;
-  const now = reducedMotion.matches ? 0 : Math.floor(performance.now() - selectedAt);
-  const requested = reducedMotion.matches && selected === 'live' ? live : selected;
   try {
-    const response = await get('/frame?state=' + requested + '&elapsed=' + now);
+    const response = await get(reducedMotion.matches ? '/frame?motion=off' : '/frame');
     const pixels = new DataView(await response.arrayBuffer());
     if (pixels.byteLength !== screen.width * screen.height * 2) throw new Error('Invalid frame');
-    if (selected === source.value) {
-      for (let i = 0; i < pixels.byteLength / 2; i++) {
-        const pixel = pixels.getUint16(i * 2, true);
-        image.data[i * 4] = ((pixel >> 11) & 31) * 255 / 31;
-        image.data[i * 4 + 1] = ((pixel >> 5) & 63) * 255 / 63;
-        image.data[i * 4 + 2] = (pixel & 31) * 255 / 31;
-        image.data[i * 4 + 3] = 255;
-      }
-      context.putImageData(image, 0, 0);
+    for (let i = 0; i < pixels.byteLength / 2; i++) {
+      const pixel = pixels.getUint16(i * 2, true);
+      image.data[i * 4] = ((pixel >> 11) & 31) * 255 / 31;
+      image.data[i * 4 + 1] = ((pixel >> 5) & 63) * 255 / 63;
+      image.data[i * 4 + 2] = (pixel & 31) * 255 / 31;
+      image.data[i * 4 + 3] = 255;
     }
+    context.putImageData(image, 0, 0);
   } catch {
     context.clearRect(0, 0, screen.width, screen.height);
-    live = 'disconnected';
   }
-  const state = source.value === 'live' ? live : source.value;
-  const caption = labels[state] + ' · ' + state;
-  if (caption !== status.textContent) status.textContent = caption;
   setTimeout(draw, 80);
 }
 
-source.addEventListener('change', () => { selectedAt = performance.now(); });
 pollStatus();
 draw();
 </script>

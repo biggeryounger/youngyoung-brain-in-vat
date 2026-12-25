@@ -12,11 +12,12 @@ import tempfile
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, urlsplit
 
 HOOKS = {
     'SessionStart': 'idle',
     'UserPromptSubmit': 'thinking',
+    'PreModelRequest': 'thinking',
+    'PostModelRequest': None,
     'PreToolUse': 'running',
     'PostToolUse': 'thinking',
     'PermissionRequest': 'approval',
@@ -35,11 +36,34 @@ APP_QUERY = (
 )
 
 
+def desktop_origin():
+    parent = os.getppid()
+    while parent > 1:
+        entry = subprocess.check_output(
+            ['/bin/ps', '-p', str(parent), '-o', 'ppid=', '-o', 'comm='],
+            stderr=subprocess.DEVNULL, text=True, timeout=0.25,
+        ).strip().split(maxsplit=1)
+        if len(entry) != 2:
+            return False
+        parent, executable = entry
+        if any(bundle in executable for bundle in ('/ChatGPT.app/Contents/', '/Codex.app/Contents/')):
+            return True
+        parent = int(parent)
+    return False
+
+
 def receive_hook():
     payload = json.load(sys.stdin)
-    state = HOOKS.get(payload.get('hook_event_name'))
+    event_name = payload.get('hook_event_name')
+    state = HOOKS.get(event_name)
+    if event_name == 'PreToolUse' and payload.get('tool_name') == 'request_user_input':
+        state = 'waiting'
+    if event_name == 'PostModelRequest' and payload.get('status') == 'failed':
+        state = 'error'
     session = payload.get('session_id')
     if state is None or not isinstance(session, str) or not session:
+        return
+    if not desktop_origin():
         return
     DATA.mkdir(mode=0o700, parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(dir=DATA, mode='w', delete=False) as stream:
@@ -49,6 +73,7 @@ def receive_hook():
                 'sessionId': hashlib.sha256(session.encode()).hexdigest(),
                 'sequence': time.time_ns(),
                 'state': state,
+                'event': event_name,
             }, stream)
             stream.close()
             os.replace(temporary, EVENT)
@@ -110,17 +135,20 @@ class Bridge:
         self.snapshot = {'version': 1, 'state': 'disconnected', 'sessionId': None, 'sequence': 0}
         self.last_event = 0
         self.app_running = False
+        self.hook_event = None
 
     def update(self, running, event):
         with self.lock:
             if not running:
                 self.started = time.time_ns()
                 self.set_state('disconnected', None)
+                self.hook_event = None
             elif not self.app_running:
                 self.set_state('idle', None)
             self.app_running = running
             if running and event and event['sequence'] > max(self.started, self.last_event):
                 self.last_event = event['sequence']
+                self.hook_event = event['event']
                 self.set_state(event['state'], event['sessionId'])
             self.core.lib.brain_tick(self.brain, milliseconds())
             self.publish(self.snapshot['sessionId'])
@@ -140,26 +168,31 @@ class Bridge:
             }
 
     def watch(self, stopped):
+        running = False
+        next_probe = 0
         while not stopped.is_set():
-            try:
-                count = subprocess.check_output(
-                    ['osascript', '-l', 'JavaScript', '-e', APP_QUERY],
-                    timeout=3, stderr=subprocess.DEVNULL, text=True,
-                )
-                running = int(count.strip()) > 0
-            except (OSError, ValueError, subprocess.SubprocessError):
-                running = False
+            if time.monotonic() >= next_probe:
+                try:
+                    count = subprocess.check_output(
+                        ['osascript', '-l', 'JavaScript', '-e', APP_QUERY],
+                        timeout=3, stderr=subprocess.DEVNULL, text=True,
+                    )
+                    running = int(count.strip()) > 0
+                except (OSError, ValueError, subprocess.SubprocessError):
+                    running = False
+                next_probe = time.monotonic() + 0.75
             event = None
             if running:
                 try:
                     candidate = json.loads(EVENT.read_text())
                     if (candidate['state'] in self.core.names and type(candidate['sequence']) is int
-                            and isinstance(candidate['sessionId'], str)):
+                            and isinstance(candidate['sessionId'], str)
+                            and candidate['event'] in HOOKS):
                         event = candidate
                 except (OSError, ValueError, TypeError, KeyError):
                     pass
             self.update(running, event)
-            stopped.wait(0.75)
+            stopped.wait(0.06)
 
 
 def serve(port, core):
@@ -171,31 +204,17 @@ def serve(port, core):
             if self.headers.get('Host') != f'127.0.0.1:{self.server.server_port}':
                 self.send_error(403)
                 return
-            request = urlsplit(self.path)
-            if request.path == '/':
+            if self.path == '/':
                 body = PAGE.read_bytes()
                 content_type = 'text/html; charset=utf-8'
-            elif request.path == '/status':
+            elif self.path == '/status':
                 with bridge.lock:
-                    body = json.dumps({**bridge.snapshot, 'states': core.names}).encode()
+                    body = json.dumps({**bridge.snapshot, 'event': bridge.hook_event}).encode()
                 content_type = 'application/json'
-            elif request.path == '/frame':
-                query = parse_qs(request.query)
-                state = query.get('state', ['live'])[0]
-                if state == 'live':
-                    with bridge.lock:
-                        brain = Brain(bridge.brain.state, bridge.brain.changed_ms)
-                    now = milliseconds()
-                elif state in core.names:
-                    try:
-                        now = max(0, min(int(query.get('elapsed', ['0'])[0]), 0xffffffff))
-                    except ValueError:
-                        self.send_error(400)
-                        return
-                    brain = Brain(core.names.index(state), 0)
-                else:
-                    self.send_error(400)
-                    return
+            elif self.path in ('/frame', '/frame?motion=off'):
+                with bridge.lock:
+                    brain = Brain(bridge.brain.state, bridge.brain.changed_ms)
+                now = brain.changed_ms if self.path.endswith('motion=off') else milliseconds()
                 body = core.frame(brain, now)
                 content_type = 'application/octet-stream'
             else:
@@ -235,4 +254,9 @@ if __name__ == '__main__':
     elif args.mode == 'hooks':
         print(json.dumps(hook_config(), indent=2))
     else:
-        receive_hook()
+        try:
+            receive_hook()
+        except (OSError, ValueError, subprocess.SubprocessError):
+            # An unavailable companion must never interrupt the Codex turn.
+            pass
+        print('{}')

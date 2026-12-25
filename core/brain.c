@@ -2,6 +2,8 @@
 
 #include <stdbool.h>
 
+#include "brain_sprite.h"
+
 static const char *const names[] = {
     "idle", "thinking", "running", "waiting",
     "approval", "success", "error", "disconnected"
@@ -70,26 +72,52 @@ void brain_scanline(const Brain *brain, uint32_t now_ms, unsigned y,
         break;
     }
 
+    int sprite_y = (int)y - center_y + SPRITE_HEIGHT / 2;
     for (unsigned x = 0; x < BRAIN_WIDTH; ++x) {
         int dx = (int)x - 80;
         int dy = (int)y - center_y;
-        int lobe_x = (dx < 0 ? -dx : dx) - 18;
+        int distance = dx < 0 ? -dx : dx;
+        int sprite_x = dx + SPRITE_WIDTH / 2;
+        bool top = ellipse(dx, (int)y - 22, 59, 12);
+        bool bottom = ellipse(dx, (int)y - 104, 59, 12);
+        bool glass = (distance <= 58 && y >= 22 && y <= 104) || top || bottom;
         uint16_t pixel = 0x0862;
-        if (ellipse(dx, (int)y - 64, 68, 58)) {
-            pixel = y > 87 ? 0x1aeb : 0x11c8;
-            if (!ellipse(dx, (int)y - 64, 66, 56)) {
-                pixel = 0x4b0d;
+        if (glass) {
+            pixel = y > 79 ? 0x1aa9 : 0x1165;
+            if (distance < 42 && y < 100) {
+                pixel = y > 79 ? 0x22eb : 0x19a7;
+            }
+            if (distance == 58 || (top && !ellipse(dx, (int)y - 22, 56, 10))
+                || (bottom && !ellipse(dx, (int)y - 104, 56, 10))) {
+                pixel = brain->state == BRAIN_APPROVAL ? color : 0x4b6d;
+            }
+            if ((dx == -52 || dx == -51 || dx == 49) && y > 30 && y < 95) {
+                pixel = dx == -52 ? 0x4470 : 0x2b4c;
+            }
+            unsigned bubble = 96 - (elapsed / 85 + x * 7) % 60;
+            if ((dx == -46 || dx == 46 || dx == 37) && y == bubble) {
+                pixel = 0x4c51;
             }
         }
-        int radius = 24 + (int)pulse;
-        if (pulse && ellipse(dx, dy, radius + 18, radius)
-            && !ellipse(dx, dy, radius + 16, radius - 2)) {
-            pixel = color;
+        if (pulse && (brain->state == BRAIN_WAITING || brain->state == BRAIN_SUCCESS)) {
+            int rx = 40 + (int)pulse;
+            int ry = 27 + (int)pulse;
+            if (ellipse(dx, dy, rx, ry) && !ellipse(dx, dy, rx - 2, ry - 2)) {
+                pixel = color;
+            }
         }
-        if (ellipse(lobe_x, dy, 20, 21)) {
-            bool outline = !ellipse(lobe_x, dy, 18, 19);
-            bool fold = (lobe_x * lobe_x + (dy + 4) * (dy + 4)) % 106 < 13;
-            pixel = outline || fold ? color : 0x21cb;
+        if ((unsigned)sprite_x < SPRITE_WIDTH && (unsigned)sprite_y < SPRITE_HEIGHT) {
+            uint8_t index = sprite_indices[sprite_y][sprite_x];
+            if (index) {
+                pixel = sprite_palette[index];
+                bool edge = sprite_x == 0 || !sprite_indices[sprite_y][sprite_x - 1];
+                bool neural = (brain->state == BRAIN_THINKING || brain->state == BRAIN_RUNNING)
+                    && (unsigned)(sprite_x + sprite_y * 3) % 17 == elapsed / 110 % 17
+                    && ((pixel >> 5) & 63) < 27;
+                if (neural || (edge && brain->state == BRAIN_ERROR && pulse > 2)) {
+                    pixel = color;
+                }
+            }
         }
         pixels[x] = pixel;
     }
