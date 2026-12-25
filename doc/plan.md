@@ -124,6 +124,7 @@
 - **实现**：`desktop/dialogue.cpp` 构造含识别原文、近 6 轮会话与养成状态的 prompt，GBNF 把 `<think>` 思考和词表回答全程约束，`Dialogue::stream()` 提供思考流式预览，`parseDialogueLine` 把回答映射回可发声词段；阶段 3 所有非矫正、非复述语音（含未命中关键词的追问）都交给模型；`desktop/panel.cpp` 在缸体下方渲染诊断面板，`desktop/diagnostics.cpp` 负责时间戳、记录格式和 1 MB 轮转日志（`~/Library/Logs/Brain in Glass/diagnostics.log`）；模型换为 [Qwen3-0.6B Q4_K_M](https://huggingface.co/lmstudio-community/Qwen3-0.6B-GGUF)（SHA256 固定），界面中文用 Noto Sans SC（OFL 许可随 App 打包）。
 - **通过标准**：禁网环境 Release CTest 全部通过；上述场景在 Mac 实机试玩由用户复核确认。
 - **验证（2026-12-25）**：macOS 26.5.2 arm64、AppleClang 17、CMake 4.5.1、SDL2 2.32.10。Release CTest 7/7 通过（新增诊断模块用例，对话用例扩展为 prompt 携带识别原文与历史、思考与输出一致、回答不超过三个词且可发声、追问无联想仍可达模型、缺失模型/无效输出/超时回落）。真实推理记录：「向下，水，冷。 (2474 ms)」「安静，水，向下。 (2039 ms)」「冷，水 (1736 ms)」，思考 438–1017 字符。思考偶发偏长时 440 token 会截断回答，生成长度上限放宽到 560（上下文 1536，等待上限 15 秒）后对话用例连续三轮通过。App 实机启动确认标题状态与字体加载无错误；面板视觉效果、思考流式观感、追问承接听感与发音质量待用户试玩复核。测试命令与说明见 [Mac 桌面模拟器](README.md#mac-桌面模拟器)。
+- **崩溃修复（2026-12-25）**：用户实机试玩发现每次收到语音后面板首次更新即崩溃（EXC_BAD_ACCESS，`lv_cache_entry_get_data` 收到 NULL entry，指向本 LVGL 快照 a57f5f68 的 rb 缓存缺陷）。以真实 `Panel` 类独立复现（流式更新序列稳定触发）。修复：`lv_tiny_ttf_create_data_ex` 以 `cache_size 0` 启用官方无缓存直算模式并在 `lv_conf.h` 置 `LV_TINY_TTF_CACHE_KERNING_CNT 0`，字形、位图与 kerning 三条路径全部绕开缓存机制；面板文本上限收紧到 2000 字符控制无缓存下的重排版开销，完整历史由日志文件承载。修复后复现程序通过，Release CTest 7/7 通过。
 - **待复核**：本次测试依赖首次构建时下载的模型与字体；运行期测试与试玩均不需要网络。旧版试玩窗口（`youngyoung-brain-in-vat-playtest/button-revision`）持有存档锁时，新实例会显示「存档不可写」，关闭旧窗口后恢复。
 
 ## 设计确认与实测 · 离线玩法和实施方案

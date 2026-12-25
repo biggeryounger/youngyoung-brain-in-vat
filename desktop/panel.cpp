@@ -7,7 +7,8 @@ namespace vat::desktop {
 namespace {
 
 // Keep roughly the last dozen turns; the log file keeps the full history.
-constexpr std::size_t maxPanelChars = 12000;
+// Layout cost grows with the label length, so keep the text modest.
+constexpr std::size_t maxPanelChars = 2000;
 constexpr std::size_t maxStreamChars = 700;
 
 } // namespace
@@ -15,6 +16,10 @@ constexpr std::size_t maxStreamChars = 700;
 Panel::Panel(lv_obj_t* screen, const std::string& fontPath) {
     // tiny_ttf reads memory buffers directly; the lv_fs path would need a
     // registered stdio drive, so load the font bytes ourselves instead.
+    // The glyph, bitmap and kerning caches are disabled (size 0): the pinned
+    // LVGL snapshot's rb-cache can hand back a NULL entry while streaming text
+    // updates, which crashes the app. tiny_ttf's no-cache mode computes glyphs
+    // directly, which is affordable for one panel and keeps rendering stable.
     std::ifstream file(fontPath, std::ios::binary);
     if (file) {
         file.seekg(0, std::ios::end);
@@ -23,7 +28,8 @@ Panel::Panel(lv_obj_t* screen, const std::string& fontPath) {
         fontData_.resize(static_cast<std::size_t>(size));
         if (!fontData_.empty() && file.read(reinterpret_cast<char*>(fontData_.data()),
                                             static_cast<std::streamsize>(fontData_.size()))) {
-            font_ = lv_tiny_ttf_create_data(fontData_.data(), fontData_.size(), 14);
+            font_ = lv_tiny_ttf_create_data_ex(fontData_.data(), fontData_.size(), 14,
+                                               LV_FONT_KERNING_NORMAL, 0);
         }
     }
     if (!font_) {
