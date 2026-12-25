@@ -1,4 +1,4 @@
-option(VAT_DIALOGUE "Bundle the local stage-3 dialogue model" ON)
+option(VAT_DIALOGUE "Bundle the desktop local dialogue model" ON)
 if(NOT VAT_DIALOGUE)
     return()
 endif()

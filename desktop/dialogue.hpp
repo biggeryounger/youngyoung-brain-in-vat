@@ -23,7 +23,6 @@ struct DialogueTurn {
 // Everything the diagnostics panel and log need about one model call.
 struct DialogueTrace {
     std::string heard;      // recognized text fed into the prompt
-    std::string imagery;    // association hint, e.g. "水 → 冷"
     std::string prompt;     // full prompt sent to the local model
     std::string thinking;   // the model's <think> content
     std::string output;     // the model's final answer text
@@ -38,9 +37,7 @@ struct DialogueResult {
 
 struct DialogueInput {
     Snapshot memory;
-    unsigned stage = 1;      // cognitive stage, shapes how youthful the answer sounds
     std::string heard;
-    std::string imagery;
     std::vector<DialogueTurn> history;
 };
 

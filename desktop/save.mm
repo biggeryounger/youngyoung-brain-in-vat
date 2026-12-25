@@ -39,82 +39,28 @@ bool timeValue(id value, std::uint64_t& result) {
 bool decode(id raw, Snapshot& result) {
     if (![raw isKindOfClass:[NSDictionary class]]) return false;
     NSDictionary* object = raw;
-    if (!number(object[@"version"], result.version) ||
+    if (!number(object[@"version"], result.version) || result.version != 2 ||
         !number(object[@"mood"], result.mood) || !number(object[@"vitality"], result.vitality) ||
-        !scalar(object[@"growth"], result.growth) || !timeValue(object[@"ageSeconds"], result.ageSeconds) ||
-        !number(object[@"seenConcepts"], result.seenConcepts) ||
-        !number(object[@"confusion"], result.confusion) ||
-        !scalar(object[@"careMultiplier"], result.careMultiplier) ||
-        !scalar(object[@"affirmationMultiplier"], result.affirmationMultiplier)) {
-        return false;
-    }
-    if ([object[@"lastCare"] isEqual:@"feed"]) {
-        result.lastCare = Care::feed;
-    } else if ([object[@"lastCare"] isEqual:@"wake"]) {
-        result.lastCare = Care::wake;
-    } else if (![object[@"lastCare"] isEqual:[NSNull null]]) {
-        return false;
-    }
-
-    if ((object[@"nightRecoverySeconds"] && !number(object[@"nightRecoverySeconds"], result.nightRecoverySeconds)) ||
-        (object[@"dayActivitySeconds"] && !number(object[@"dayActivitySeconds"], result.dayActivitySeconds))) {
-        return false;
-    }
-
-    id rawPath = object[@"lastAffirmedPath"];
-    if (![rawPath isEqual:[NSNull null]]) {
-        if (![rawPath isKindOfClass:[NSArray class]] || [rawPath count] != 2) return false;
-        NSArray* path = rawPath;
-        unsigned start = 0;
-        unsigned end = 0;
-        if (!number(path[0], start) || !number(path[1], end) ||
-            start >= conceptCount || end >= conceptCount) return false;
-        result.lastAffirmedPath = Path{static_cast<Concept>(start), static_cast<Concept>(end)};
-    }
-
-    id rawRows = object[@"weights"];
-    if (![rawRows isKindOfClass:[NSArray class]] || [rawRows count] != conceptCount) return false;
-    NSArray* rows = rawRows;
-    for (unsigned start = 0; start < conceptCount; ++start) {
-        if (![rows[start] isKindOfClass:[NSArray class]] || [rows[start] count] != conceptCount) return false;
-        NSArray* row = rows[start];
-        for (unsigned end = 0; end < conceptCount; ++end) {
-            if (!number(row[end], result.weights[start][end])) return false;
-        }
-    }
+        !number(object[@"feedCount"], result.feedCount) ||
+        !timeValue(object[@"quotaUpdatedAt"], result.quotaUpdatedAt)) return false;
+    id moodAvailable = object[@"moodAvailable"];
+    id vitalityAvailable = object[@"vitalityAvailable"];
+    if (![moodAvailable isKindOfClass:[NSNumber class]] ||
+        ![vitalityAvailable isKindOfClass:[NSNumber class]]) return false;
+    result.moodAvailable = [moodAvailable boolValue];
+    result.vitalityAvailable = [vitalityAvailable boolValue];
     return true;
 }
 
 NSDictionary* encode(const Snapshot& snapshot) {
-    NSMutableArray* rows = [NSMutableArray arrayWithCapacity:conceptCount];
-    for (const auto& weights : snapshot.weights) {
-        NSMutableArray* row = [NSMutableArray arrayWithCapacity:conceptCount];
-        for (const auto weight : weights) [row addObject:@(weight)];
-        [rows addObject:row];
-    }
-    id care = [NSNull null];
-    if (snapshot.lastCare == Care::feed) care = @"feed";
-    if (snapshot.lastCare == Care::wake) care = @"wake";
-    id path = [NSNull null];
-    if (snapshot.lastAffirmedPath) {
-        path = @[@(static_cast<unsigned>(snapshot.lastAffirmedPath->start)),
-                 @(static_cast<unsigned>(snapshot.lastAffirmedPath->end))];
-    }
     return @{
         @"version": @(snapshot.version),
         @"mood": @(snapshot.mood),
         @"vitality": @(snapshot.vitality),
-        @"growth": @(snapshot.growth),
-        @"ageSeconds": @(std::to_string(snapshot.ageSeconds).c_str()),
-        @"seenConcepts": @(snapshot.seenConcepts),
-        @"confusion": @(snapshot.confusion),
-        @"lastCare": care,
-        @"careMultiplier": @(snapshot.careMultiplier),
-        @"weights": rows,
-        @"lastAffirmedPath": path,
-        @"affirmationMultiplier": @(snapshot.affirmationMultiplier),
-        @"nightRecoverySeconds": @(snapshot.nightRecoverySeconds),
-        @"dayActivitySeconds": @(snapshot.dayActivitySeconds),
+        @"moodAvailable": @(snapshot.moodAvailable),
+        @"vitalityAvailable": @(snapshot.vitalityAvailable),
+        @"quotaUpdatedAt": @(std::to_string(snapshot.quotaUpdatedAt).c_str()),
+        @"feedCount": @(snapshot.feedCount),
     };
 }
 
@@ -177,7 +123,13 @@ SaveLoad loadSnapshot(const std::string& path, Snapshot& snapshot) {
 
     Snapshot candidate;
     id object = [NSJSONSerialization JSONObjectWithData:contents options:0 error:nullptr];
-    Brain validator(0);
+    if ([object isKindOfClass:[NSDictionary class]]) {
+        id version = object[@"version"];
+        if ([version isKindOfClass:[NSNumber class]] && [version unsignedIntValue] < 2) {
+            return SaveLoad::missing;
+        }
+    }
+    Brain validator;
     if (!decode(object, candidate) || !validator.restore(candidate)) return SaveLoad::invalid;
     snapshot = candidate;
     return SaveLoad::ready;

@@ -6,7 +6,6 @@
 
 #include "audio.hpp"
 #include "brain.hpp"
-#include "concepts.hpp"
 #include "tank.hpp"
 #include "response.hpp"
 #include "recognition.hpp"
@@ -126,12 +125,11 @@ int run() {
         Synth synth;
         Panel panel(lv_screen_active(), resources + "/NotoSansSC.ttf");
         const auto diagnosticsPath = defaultDiagnosticsLogPath();
-        const auto logTurn = [&](const std::string& heard, const std::string& imagery,
-                                 const std::string& outcome, const DialogueTrace* trace) {
+        const auto logTurn = [&](const std::string& heard, const std::string& outcome,
+                                 const DialogueTrace* trace) {
             DiagnosticsRecord record;
             record.when = diagnosticsTimestamp();
             record.heard = heard;
-            record.imagery = imagery;
             if (trace) {
                 record.outcome = trace->outcome;
                 record.elapsedMs = std::to_string(trace->elapsedMs);
@@ -151,7 +149,7 @@ int run() {
         const bool assetsReady = recognizer.ready() && voice.ready();
         Audio audio;
         Response response;
-        vat::Brain brain(7, {2, 20, demoSpeed});
+        vat::Brain brain;
         const auto savePath = defaultSavePath();
         const SaveLock saveLock(savePath);
         vat::Snapshot saved;
@@ -159,8 +157,7 @@ int run() {
         const bool canSave = saveLock.acquired() && status != SaveLoad::invalid;
         if (status == SaveLoad::ready) brain.restore(saved);
         const auto sessionStart = SDL_GetTicks64() / 1000;
-        const auto sessionAge = brain.save().ageSeconds;
-        brain.advance(sessionStart, demoHour(sessionAge, 0));
+        brain.advance(sessionStart, demoHour(0, 0));
         std::string saveNotice;
         if (status == SaveLoad::invalid) saveNotice = " · 存档无法读取，已保留原文件";
         else if (!saveLock.acquired()) saveNotice = " · 存档不可写";
@@ -173,7 +170,6 @@ int run() {
         };
         std::uint64_t savedAt = 0;
         std::optional<Activity> shown;
-        std::uint64_t playbackReply = 0;
         std::string audioError;
         std::uint64_t retryAudioAt = 0;
         bool ready = false;
@@ -181,11 +177,9 @@ int run() {
         vat::TankButton button;
         bool pointerDown = false;
         bool permissionRequested = false;
-        bool manualCapture = false;
         bool discardRecognition = false;
         std::uint64_t careFeedbackUntil = 0;
         const char* careFeedback = "";
-        unsigned shownStage = 99;
         while (running) {
             @autoreleasepool {
                 SDL_Event event;
@@ -216,7 +210,6 @@ int run() {
                         audio.usesDevice(event.adevice.which)) {
                         audio.close();
                         response.cancel();
-                        manualCapture = false;
                         ready = false;
                         retryAudioAt = 0;
                     }
@@ -228,9 +221,13 @@ int run() {
                 }
                 if (!running) break;
                 const auto permission = microphonePermission();
+                if (permission == AVAuthorizationStatusNotDetermined && !permissionRequested) {
+                    permissionRequested = true;
+                    [AVCaptureDevice requestAccessForMediaType:AVMediaTypeAudio completionHandler:^(BOOL) {}];
+                }
                 const auto now = SDL_GetTicks64();
                 const auto seconds = now / 1000;
-                brain.advance(seconds, demoHour(sessionAge, seconds - sessionStart));
+                brain.advance(seconds, demoHour(0, seconds - sessionStart));
                 if (permission != AVAuthorizationStatusAuthorized && ready) {
                     audio.close();
                     response.cancel();
@@ -258,22 +255,6 @@ int run() {
                     titleNeedsUpdate = true;
                     saveGame();
                 }
-                if (gesture == vat::ButtonEvent::holdStart &&
-                    permission == AVAuthorizationStatusNotDetermined && !permissionRequested) {
-                    permissionRequested = true;
-                    [AVCaptureDevice requestAccessForMediaType:AVMediaTypeAudio completionHandler:^(BOOL) {}];
-                }
-                if (gesture == vat::ButtonEvent::holdStart && ready) {
-                    response.cancel();
-                    playbackReply = 0;
-                    pendingDialogue.reset();
-                    pendingHeard.clear();
-                    pendingSpeech.clear();
-                    synth.cancel();
-                    audio.interrupt();
-                    audio.beginHold();
-                    manualCapture = true;
-                }
                 if (careFeedbackUntil && now >= careFeedbackUntil) {
                     careFeedbackUntil = 0;
                     titleNeedsUpdate = true;
@@ -284,13 +265,12 @@ int run() {
                 if (ready) {
                     if (response.phase(now) == ResponsePhase::speaking && !audio.playing()) {
                         response.finishPlayback(now);
-                        playbackReply = 0;
                     }
                     if (auto generated = dialogue.poll()) {
                         if (pendingDialogue) {
                             if (generated->trace) {
                                 panel.turn(*generated->trace);
-                                logTurn(pendingHeard, generated->trace->imagery, "", &*generated->trace);
+                                logTurn(pendingHeard, "", &*generated->trace);
                             }
                             if (generated->answer && synth.begin(*generated->answer)) {
                                 pendingSpeech = *generated->answer;
@@ -299,7 +279,7 @@ int run() {
                                     panel.note("无法合成语音，含混回应");
                                 }
                                 auto clip = voice.utterance(*pendingDialogue);
-                                if (response.begin(std::move(clip), now)) playbackReply = pendingDialogue->id;
+                                response.begin(std::move(clip), now);
                                 pendingDialogue.reset();
                             }
                         }
@@ -315,11 +295,15 @@ int run() {
                         } else {
                             clip = mechanical(clip);
                         }
-                        if (response.begin(std::move(clip), now)) playbackReply = pendingDialogue->id;
+                        response.begin(std::move(clip), now);
                         if (history.size() >= 6) history.erase(history.begin());
                         history.push_back({pendingHeard, pendingSpeech});
                         pendingSpeech.clear();
                         pendingDialogue.reset();
+                    }
+                    auto captured = audio.poll();
+                    if (!captured.empty() && !recognizer.busy() && !pendingDialogue) {
+                        recognizer.submit(std::move(captured));
                     }
                     auto spoken = recognizer.poll();
                     if (spoken && std::exchange(discardRecognition, false)) {
@@ -339,32 +323,25 @@ int run() {
                         } else if (!text.empty()) {
                             const auto kind = asksReplay ? vat::InputKind::requestedReplay
                                                          : vat::InputKind::speech;
-                            reply = brain.hear({text, 1, kind, spoken->capturedAt});
+                            reply = brain.hear({text, 1, kind});
                         }
-                        const auto imagery = reply.path
-                            ? std::string(conceptName(static_cast<unsigned>(reply.path->start))) + " → " +
-                              std::string(conceptName(static_cast<unsigned>(reply.path->end)))
-                            : std::string("（没有新联想）");
-                        if (reply.path) panel.imagery(imagery);
                         saveGame();
                         savedAt = seconds;
                         if (care) {
                             panel.note("语音照料：" + text);
-                            logTurn(text, imagery, "语音照料", nullptr);
+                            logTurn(text, "语音照料", nullptr);
                         } else if (reply.kind == vat::ReplyKind::replay) {
                             // Only the explicit "复述…" command replays the raw voice.
                             panel.note("复述原声");
-                            logTurn(text, imagery, "复述原声", nullptr);
+                            logTurn(text, "复述原声", nullptr);
                             auto samples = std::move(spoken->recording);
                             const auto voiced = mechanical(samples);
-                            if (response.begin(std::move(voiced), now)) playbackReply = reply.id;
+                            response.begin(std::move(voiced), now);
                         } else if (!text.empty()) {
                             // Every other utterance goes straight to the model.
                             DialogueInput input;
                             input.memory = brain.save();
-                            input.stage = brain.cognitiveStage();
                             input.heard = text;
-                            input.imagery = imagery;
                             input.history = history;
                             if (dialogue.begin(std::move(input))) {
                                 pendingDialogue = reply;
@@ -372,33 +349,22 @@ int run() {
                                 streamedAt = 0;
                             } else {
                                 panel.note("本地模型无法启动，含混回应");
-                                logTurn(text, imagery, "模型无法启动，已回落", nullptr);
+                                logTurn(text, "模型无法启动，已回落", nullptr);
                                 const auto clip = voice.utterance(reply);
-                                if (response.begin(std::move(clip), now)) playbackReply = reply.id;
+                                response.begin(std::move(clip), now);
                             }
                         } else {
                             panel.note("没有听清，含混回应");
-                            logTurn(text, imagery, "没有听清，含混回应", nullptr);
+                            logTurn(text, "没有听清，含混回应", nullptr);
                             const auto clip = voice.utterance(reply);
-                            if (response.begin(std::move(clip), now)) playbackReply = reply.id;
+                            response.begin(std::move(clip), now);
                         }
-                    }
-                    if (manualCapture) {
-                        const bool released = gesture == vat::ButtonEvent::holdEnd;
-                        auto recording = audio.hold(released);
-                        if (released || !recording.empty()) manualCapture = false;
-                        if (!recording.empty() && !recognizer.busy()) {
-                            recognizer.submit(std::move(recording));
-                        }
-                    } else {
-                        audio.discardInput();
                     }
                     auto playback = response.takePlayback(now);
                     if (!playback.empty() && !audio.play(playback)) {
                         std::fprintf(stderr, "Playback failed: %s\n", SDL_GetError());
                         audio.close();
                         response.cancel();
-                        manualCapture = false;
                         ready = false;
                     }
                     switch (response.phase(now)) {
@@ -409,8 +375,7 @@ int run() {
                         case ResponsePhase::idle:
                             activity = recognizer.busy() || pendingDialogue || !pendingSpeech.empty()
                                 ? Activity::understanding :
-                                       manualCapture || audio.recording() ? Activity::listening :
-                                       Activity::waiting;
+                                       audio.recording() ? Activity::listening : Activity::waiting;
                             break;
                     }
                     if (!ready) activity = Activity::unavailable;
@@ -424,20 +389,16 @@ int run() {
                     savedAt = seconds;
                 }
                 if (activity != shown) tank.show(activity);
-                const auto stage = brain.cognitiveStage();
-                if (stage != shownStage) titleNeedsUpdate = true;
                 if (activity != shown || titleNeedsUpdate) {
-                    shownStage = stage;
                     shown = activity;
                     titleNeedsUpdate = false;
-                    const auto stageName = stage < 2 ? " · 学习复述" : stage < 3 ? " · 形成联想" : " · 简短回答";
-                    const auto title = std::string(windowTitle(activity)) + stageName +
+                    const auto title = std::string(windowTitle(activity)) +
                         (careFeedbackUntil ? careFeedback : "") + saveNotice;
                     SDL_SetWindowTitle(window, title.c_str());
                 }
                 const auto state = brain.save();
-                tank.vitals(state.mood, state.vitality, state.growth);
-                tank.daylight(brain.phase(), brain.physicalStage());
+                tank.vitals(state.mood, state.vitality);
+                tank.daylight(brain.phase());
                 tank.animate(now);
                 lv_timer_handler();
                 SDL_Delay(10);

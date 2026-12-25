@@ -17,7 +17,6 @@ struct Recognition {
     Recording recording;
     std::string text;
     std::optional<std::uint64_t> capturedAt;
-    bool allowCorrection;
 };
 
 std::string normalizeSpeech(std::string_view speech);
@@ -31,7 +30,7 @@ public:
 
     bool ready() const { return context_ != nullptr && keywords_.ready(); }
     bool busy() const { return result_.valid(); }
-    void submit(Recording recording, std::optional<std::uint64_t> capturedAt = {}, bool allowCorrection = false);
+    void submit(Recording recording, std::optional<std::uint64_t> capturedAt = {});
     std::optional<Recognition> poll();
 
 private:

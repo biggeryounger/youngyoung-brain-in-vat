@@ -1,6 +1,5 @@
 #include "dialogue.hpp"
 
-#include "concepts.hpp"
 
 #include <array>
 #include <cerrno>
@@ -43,21 +42,18 @@ std::string trim(std::string text) {
     return first == std::string::npos ? std::string{} : text.substr(first);
 }
 
-// The system prompt is the V3.4 chat persona supplied by the user: conversational,
-// mood-aware, no imagery bookkeeping in the prompt. The model only sees the
-// heard words, the recent session turns and an internal-state hint.
+// The model sees the current utterance, recent session turns and quota state.
 std::string buildPrompt(const DialogueInput& input) {
     std::string prompt =
         "<|im_start|>system\n"
         "你是住在玻璃缸里的一颗脑，正在用中文和眼前的人聊天。你有点好奇，有自己的心情，熟了以后偶尔会开个小玩笑。平时像聊天一样说话。\n"
         "先接住对方这次想说的事。如果对方接着上文讲，就顺着聊。对方问你，就先回答。对方分享感受，就回应那件具体的事。有必要问时再问，一次问一个。\n"
         "通常说一两句，长短随话题。用嘴里说得出来的词。像「嗯」「啊」「哦」这样的语气词，顺口时才用。\n"
-        "成熟度低时，话可以少一点，想法直接一点。成熟后，更能接住玩笑和弦外之音。心情和活力只影响语气。只有和这句话有关时，才提起联想或记住的东西。聊到缸、玻璃或自己的感觉时，可以从你的视角说。\n"
+        "心情和活力只影响语气。聊到缸、玻璃或自己的感觉时，可以从你的视角说。\n"
         "如果一句话听起来有点怪，能从上下文猜到意思就接着聊。如果关键信息确实没听清，就问那一小段，例如「你刚才说要去哪儿？」\n"
         "只输出要说出口的话；说出口的话里不要带思考过程、舞台动作或内部状态。<|im_end|>\n"
         "<|im_start|>user\n";
-    prompt += std::string("（内部状态，不要在回答里提及：成熟度") +
-        std::to_string(input.stage > 3 ? 4 : input.stage) + "/4，心情" +
+    prompt += std::string("（内部状态，不要在回答里提及：心情") +
         std::to_string(input.memory.mood) + "/100，活力" +
         std::to_string(input.memory.vitality) + "/100）\n";
     if (!input.history.empty()) {
@@ -212,10 +208,9 @@ DialogueResult Dialogue::generate(const DialogueInput& input) const {
     const auto startedAt = std::chrono::steady_clock::now();
     DialogueTrace trace;
     trace.heard = input.heard;
-    trace.imagery = input.imagery;
     trace.prompt = buildPrompt(input);
     if (trace.prompt.empty()) {
-        trace.outcome = "联想路径无效，已回落";
+        trace.outcome = "对话输入无效，已回落";
         return {std::nullopt, trace};
     }
     const auto raw = runCompletion(runner_, model_, buildGrammar(), trace.prompt,

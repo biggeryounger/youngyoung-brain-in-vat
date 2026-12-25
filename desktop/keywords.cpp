@@ -8,9 +8,6 @@
 namespace vat::desktop {
 namespace {
 
-constexpr char correctionKeywords[] =
-    "b ú d uì @不对/b ù d uì @不对/m éi c uò @没错/c uò l e @错了/b ú sh ì @不是";
-
 constexpr char keywords[] =
     "t óu w èi @投喂\n"
     "x ǐng x ǐng @醒醒\n"
@@ -47,11 +44,10 @@ KeywordSpotter::~KeywordSpotter() {
     if (spotter_) SherpaOnnxDestroyKeywordSpotter(spotter_);
 }
 
-std::string KeywordSpotter::recognize(const Recording& recording, bool allowCorrection) const {
+std::string KeywordSpotter::recognize(const Recording& recording) const {
     if (!spotter_ || recording.empty() || recording.size() > sampleRate * 5 / 4) return {};
     const std::unique_ptr<const SherpaOnnxOnlineStream, decltype(&SherpaOnnxDestroyOnlineStream)>
-        stream(allowCorrection ? SherpaOnnxCreateKeywordStreamWithKeywords(spotter_, correctionKeywords)
-                               : SherpaOnnxCreateKeywordStream(spotter_),
+        stream(SherpaOnnxCreateKeywordStream(spotter_),
                SherpaOnnxDestroyOnlineStream);
     if (!stream) return {};
 
@@ -72,7 +68,7 @@ std::string KeywordSpotter::recognize(const Recording& recording, bool allowCorr
         const auto end = result->start_time + result->timestamps[result->count - 1];
         const auto duration = static_cast<float>(recording.size()) / sampleRate;
         const bool wholePhrase = begin <= 0.25f && duration - end <= 0.40f;
-        if (wholePhrase || (!allowCorrection && begin <= 0.30f)) return result->keyword;
+        if (wholePhrase || begin <= 0.30f) return result->keyword;
     }
     return {};
 }

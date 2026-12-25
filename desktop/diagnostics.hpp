@@ -8,7 +8,6 @@ namespace vat::desktop {
 struct DiagnosticsRecord {
     std::string when;       // wall-clock timestamp
     std::string heard;      // recognized player text
-    std::string imagery;    // association hint for this turn
     std::string outcome;    // model answer or the fallback reason
     std::string elapsedMs;  // model round trip in milliseconds
     std::string prompt;

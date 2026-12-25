@@ -9,14 +9,14 @@
 
 namespace vat::desktop {
 
-enum class Activity { waiting, listening, understanding, noticed, hesitating, responding, settling, correctable, confused, requestPermission, permission, unavailable, missingResources };
+enum class Activity { waiting, listening, understanding, noticed, hesitating, responding, settling, requestPermission, permission, unavailable, missingResources };
 
 class Tank {
 public:
     explicit Tank(lv_obj_t* screen);
     void show(Activity activity);
-    void vitals(unsigned mood, unsigned vitality, double growth);
-    void daylight(DayPhase phase, unsigned physicalStage);
+    void vitals(unsigned mood, unsigned vitality);
+    void daylight(DayPhase phase);
     void animate(std::uint64_t now);
     void pressButton(bool pressed);
 private:
@@ -33,8 +33,6 @@ private:
     int brainY_ = 89;
     unsigned vitality_ = 50;
     unsigned mood_ = 50;
-    int growthPixels_ = 0;
-    unsigned physicalStage_ = 0;
     DayPhase daylight_ = DayPhase::day;
     std::uint64_t lastFrame_ = 0;
 };

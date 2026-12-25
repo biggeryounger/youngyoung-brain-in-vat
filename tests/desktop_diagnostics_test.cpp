@@ -33,7 +33,6 @@ int main() {
     DiagnosticsRecord record;
     record.when = stamp;
     record.heard = "窗外有雨";
-    record.imagery = "水 → 冷";
     record.outcome = "本地模型";
     record.elapsedMs = "1234";
     record.prompt = "<|im_start|>system\n测试输入";
@@ -42,7 +41,6 @@ int main() {
     const auto block = formatDiagnostics(record);
     if (expect(block.find("[") == 0 && block.find("]") != std::string::npos &&
         block.find("窗外有雨") != std::string::npos &&
-        block.find("水 → 冷") != std::string::npos &&
         block.find("本地模型") != std::string::npos &&
         block.find("1234 ms") != std::string::npos &&
         block.find("雨是水。") != std::string::npos &&

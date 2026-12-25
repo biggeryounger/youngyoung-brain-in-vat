@@ -52,10 +52,9 @@ Recognizer::~Recognizer() {
     if (context_) whisper_free(context_);
 }
 
-void Recognizer::submit(Recording recording, std::optional<std::uint64_t> capturedAt,
-                        bool allowCorrection) {
+void Recognizer::submit(Recording recording, std::optional<std::uint64_t> capturedAt) {
     if (busy() || recording.empty()) return;
-    Recognition input{std::move(recording), {}, capturedAt, allowCorrection};
+    Recognition input{std::move(recording), {}, capturedAt};
     result_ = std::async(std::launch::async, [this, input = std::move(input)]() mutable {
         return transcribe(std::move(input));
     });
@@ -69,7 +68,7 @@ std::optional<Recognition> Recognizer::poll() {
 }
 
 Recognition Recognizer::transcribe(Recognition result) {
-    result.text = keywords_.recognize(result.recording, result.allowCorrection);
+    result.text = keywords_.recognize(result.recording);
     if (!result.text.empty() || !context_) return result;
 
     // Pad short utterances so the encoder also sees context after the final syllable.

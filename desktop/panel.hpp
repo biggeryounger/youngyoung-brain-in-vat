@@ -11,7 +11,7 @@
 namespace vat::desktop {
 
 // The diagnostics panel below the tank. It shows what the player said, which
-// imagery the association hit, and the local model's input, thinking, output
+// the local model's input, thinking, output
 // or fallback reason. Panel content is presentation only and never persisted
 // into the nurture snapshot.
 class Panel {
@@ -25,8 +25,6 @@ public:
 
     // Starts the header of the current turn with the recognized text.
     void heard(const std::string& text);
-    // Adds the association hint to the pending header.
-    void imagery(const std::string& text);
     // Live preview of the in-flight model completion (thinking stream).
     void streaming(const std::string& partial);
     // Commits the finished turn with thinking, output, outcome and elapsed time.
@@ -44,7 +42,7 @@ private:
     std::vector<std::uint8_t> fontData_;  // must outlive font_
     lv_font_t* font_ = nullptr;
     std::string text_;      // committed history, oldest lines trimmed away
-    std::string header_;    // pending "heard / imagery" header of this turn
+    std::string header_;    // pending heard-text header of this turn
     std::string preview_;   // transient streaming preview
 };
 

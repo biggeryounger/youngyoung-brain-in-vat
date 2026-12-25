@@ -1,18 +1,17 @@
 # 缸中之脑
 
-玩法基线见 [《缸中之脑玩法设计文档》V3.3](Brain-in-Glass-玩法设计文档-V3.3.md)。
+玩法基线见[《缸中之脑玩法设计文档》V3.6](Brain-in-Glass-玩法设计文档-V3.3.md)。实施顺序和待验收工作见[任务计划](plan.md)。
 
-桌面模拟器的实施顺序见 [任务计划](plan.md)。
+## 当前范围
 
-## 首轮实现范围（P0）
-
-- **离线**：初始阶段先机械复述玩家的输入。进入感知或情绪阶段后，通过概念词表、联想网络与呓语生成，用自己的意象重组输入。验证回应是否有可辨认的联想，而非随机拼接。
-- **在线**：接收 Agent 事件，将 `idle`、`thinking`、`running`、`waiting`、`approval`、`success`、`error`、`disconnected` 映射到视觉反馈。验证状态变化能否通过画面传达。
-- **共享规则**：两种模式共用同一个脑。Agent 会话激活时进入在线模式，设备不收音、不发声。会话结束或断线时自动回到离线，保留生命数据。
+- **桌面试玩**：电脑本机麦克风、语音识别、自由对话和语音合成；单击投喂，双击唤醒。
+- **ESP32**：LCD 视觉生命状态、时钟节律、单击投喂和本地存档。
+- **Codex 在线**：电脑桥接程序发现 Codex 会话后唤醒设备，通过 Wi‑Fi 发送事件和额度状态。设备不录音、不播放，也不运行对话模型。
+- **状态规则**：活力跟随五小时用量窗口剩余额度，心情跟随每周用量窗口剩余额度。昼夜随本地时钟变化。
 
 ## Mac 桌面模拟器（Apple Silicon）
 
-首次构建需要 CMake、Xcode Command Line Tools 和 SDL2。CMake 会下载固定版本的 LVGL、Whisper.cpp、sherpa-onnx、Noto Sans SC 字体和 Qwen3 对话模型。构建完成后，采集、识别、播放和推理全部在本机完成。首次完整构建包含约 484 MB 的对话模型和约 17 MB 的中文字体。
+首次构建需要 CMake、Xcode Command Line Tools 和 SDL2。CMake 会下载固定版本的 LVGL、Whisper.cpp、sherpa-onnx、Noto Sans SC 字体和当前桌面试玩对话模型。构建完成后，采集、识别、播放和推理在本机完成。
 
 ```sh
 cmake -S . -B ../brain-in-glass-build -DCMAKE_BUILD_TYPE=Release -DVAT_DESKTOP=ON
@@ -20,33 +19,26 @@ cmake --build ../brain-in-glass-build --parallel
 open "../brain-in-glass-build/desktop/Brain in Glass.app"
 ```
 
-首次长按缸体底座按钮时允许使用麦克风。授权完成后重新长按说话。若权限被拒绝，在「系统设置 → 隐私与安全性 → 麦克风」中授权后重开。点击底座中央发光按钮。单击投喂，双击唤醒，长按约 0.6 秒后等待标题提示收音，然后说话，松开结束。试玩步骤：
+点击缸体底座中央：单击投喂，双击唤醒。语音对话使用桌面端语音入口。试玩时可说「你好呀」「今天下雨了」，再追问以观察上下文承接；「不对」「没错」按普通对话处理。桌面试玩保留明确的复述指令。
 
-1. 新缸第一句起就是自由对话：按住说「你好呀」或「今天下雨了」，它先在诊断面板里思考，然后用中文短句回答（本地语音合成 + 机械音质感）。
-2. 连续追问试试上下文承接：说「窗外有雨」后再问「刚才说到哪里」，它会接着之前的话头回答。「不对」「没错」按普通对话处理，它会记得你的态度。
-3. 说「复述，下雨了」听它机械复述原声；说「投喂」「醒醒」照料它。
-4. 单击与双击按钮各几次，观察混合照料、脑体姿态和底座反馈。概念积累与联想网络转为隐形记忆：仍驱动成长阶段与回答风格（初生更懵懂短促，成熟后更自如），但不再发声词段。
-5. 关窗并重开，确认成长和属性仍然存在。会话历史只在本次运行内保留，重开后从新的一轮开始。
+静置观察呼吸、漂浮、神经亮点、液面和气泡。昼夜由模拟时钟推进。当前桌面试玩使用 Qwen3-0.6B Q4_K_M 和 llama.cpp b13691；这是电脑端实现记录，不代表 ESP32 选型。语音合成使用 macOS `say`。对话、录音和识别数据在运行时保留于内存。
 
-开始试玩前可静置 30 秒，观察脑体呼吸、漂浮、偶发的神经亮点，以及液面和气泡的变化。底座状态灯会随收音、等待和回应变化，标题栏给出对应的中文状态。约 96 秒可看到晨光、白天和夜间。夜间漂浮减慢并恢复活力，照料叠加生存时间推动脑体发育，语音互动推动认知。
-
-缸体下方的诊断面板按轮次显示：识别文字、联想意象、模型是否启动、完整模型输入、思考和输出，以及回落原因与耗时；思考在生成过程中实时滚动，结束后保留完整记录。同样的内容追加写入 `~/Library/Logs/Brain in Glass/diagnostics.log`（超过 1 MB 自动轮转），便于回查验收证据。诊断信息只用于观测，不写入养成存档。
-
-运行 `ctest --test-dir ../brain-in-glass-build --output-on-failure` 可验证语音、合成、诊断与对话用例。回答为自由中文短句：使用带思考模式的 [Qwen3-0.6B Q4_K_M](https://huggingface.co/lmstudio-community/Qwen3-0.6B-GGUF)（量化的模型转换来自 LM Studio 社区仓库）和 [llama.cpp b13691](https://github.com/ggml-org/llama.cpp/releases/tag/b13691)，模型和运行器随 App 打包；GBNF 只约束回答长度与格式，词表闸门已移除。发声使用 macOS 自带的离线中文语音合成（`say`，优先 Tingting），合成片段统一套用机械滤波；合成失败时回落为含混咕哝。界面诊断文字使用 [Noto Sans SC](https://github.com/google/fonts/tree/main/ofl/notosanssc)（SIL OFL 1.1，许可随 App 打包）。运行中产生的玩家录音、识别结果和会话历史保留在内存中。
-
-养成数据保存在 `~/Library/Application Support/Brain in Glass/tank.json`。每次语音互动、定期和正常退出时保存，重开自动恢复，关窗期间生存时间暂停。损坏的存档会保留，标题栏会提示。
-
-## 共用玩法核心（D09）
-
-`core/brain.hpp` 定义桌面与 ESP32-S3 共用的 C++17 接口。桌面可直接运行最低验收用例，需 CMake 3.16 及 C++17 编译器：
+桌面模拟器的自动化用例可运行：
 
 ```sh
-cmake -S . -B /tmp/brain-in-vat-d09 -DCMAKE_BUILD_TYPE=Release
-cmake --build /tmp/brain-in-vat-d09
-(cd /tmp/brain-in-vat-d09 && ctest --output-on-failure)
+ctest --test-dir ../brain-in-glass-build --output-on-failure
 ```
 
-- 输入适配层向 `hear` 提供识别文字、是否听清及可选录音编号。将“下雨了”和“好冷”用作初始复述语料，将“窗外有雨”用作同概念未见句式。“水”“不对”“不是”“没错”“这次不对”用于区分联想、矫正和普通刺激。
-- 音频适配层依据复述事件取回原录音，依据联想路径或含混事件播放对应素材。联想播放完成后先更新时间，再传回该回复编号。录音生命周期、识别置信度、音效处理和播放调度由适配层管理。
-- 时钟适配层传递单调秒数和本地小时，按昼夜分界更新。调用 `restore` 后重新建立时钟基准。存档适配层按字段保存版本化快照，负责序列化和原子写入。矫正窗口随当前播放会话结束。
-- 用例采用两种已识别意象解锁联想、一步扩散、20 秒矫正窗口及加速成长。正式桌面试玩参数由后续任务验证。
+养成数据保存在 `~/Library/Application Support/Brain in Glass/tank.json`。退出后自动恢复；损坏存档会保留并提示。
+
+## 共用玩法核心
+
+`core/brain.hpp` 定义桌面与 ESP32-S3 共用的 C++17 接口。最低验收用例：
+
+```sh
+cmake -S . -B /tmp/brain-in-vat-core -DCMAKE_BUILD_TYPE=Release
+cmake --build /tmp/brain-in-vat-core
+(cd /tmp/brain-in-vat-core && ctest --output-on-failure)
+```
+
+核心规则包括活力/心情额度映射、单击/双击输入、按时钟变化的昼夜状态和版本化存档。平台适配层分别负责输入、时间和持久化；ESP32 端不接入语音功能。

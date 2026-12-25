@@ -40,7 +40,6 @@ void Audio::close() {
     if (speaker_) SDL_CloseAudioDevice(speaker_);
     capture_ = speaker_ = 0;
     speech_ = SpeechBuffer{};
-    held_.clear();
     capturePaused_ = false;
 }
 
@@ -87,31 +86,6 @@ void Audio::interrupt() {
     if (speaker_) SDL_ClearQueuedAudio(speaker_);
     captureResumeAt_ = 0;
     discardInput();
-}
-
-void Audio::beginHold() {
-    held_.clear();
-    speech_ = SpeechBuffer{};
-    discardInput();
-}
-
-Recording Audio::hold(bool release) {
-    if (!capture_) return {};
-    constexpr std::size_t limit = sampleRate * 5;
-    const auto available = SDL_GetQueuedAudioSize(capture_) / sizeof(std::int16_t);
-    const auto count = std::min<std::size_t>(available, limit - held_.size());
-    if (count) {
-        const auto offset = held_.size();
-        held_.resize(offset + count);
-        held_.resize(offset + SDL_DequeueAudio(capture_, held_.data() + offset,
-            static_cast<Uint32>(count * sizeof(std::int16_t))) / sizeof(std::int16_t));
-    }
-    if (!release && held_.size() < limit) return {};
-    const auto voiced = std::any_of(held_.begin(), held_.end(),
-        [](std::int16_t sample) { return sample > 420 || sample < -420; });
-    if (held_.size() < sampleRate / 10 || !voiced) held_.clear();
-    discardInput();
-    return std::exchange(held_, {});
 }
 
 bool Audio::play(const Recording& samples) {

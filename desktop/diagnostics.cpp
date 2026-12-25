@@ -22,7 +22,6 @@ std::string diagnosticsTimestamp() {
 
 std::string formatDiagnostics(const DiagnosticsRecord& record) {
     std::string block = "[" + record.when + "] 听到「" + record.heard + "」";
-    if (!record.imagery.empty()) block += " · 联想 " + record.imagery;
     block += " · " + record.outcome;
     if (!record.elapsedMs.empty()) block += " " + record.elapsedMs + " ms";
     block += "\n思考：" + record.thinking + "\n输出：" + record.output +

@@ -16,7 +16,7 @@ public:
     KeywordSpotter& operator=(const KeywordSpotter&) = delete;
 
     bool ready() const { return spotter_ != nullptr; }
-    std::string recognize(const Recording& recording, bool allowCorrection) const;
+    std::string recognize(const Recording& recording) const;
 
 private:
     const SherpaOnnxKeywordSpotter* spotter_ = nullptr;

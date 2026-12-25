@@ -77,8 +77,6 @@ void Tank::show(Activity activity) {
         case Activity::noticed: color = 0xa7e4bb; brainY = 83; break;
         case Activity::hesitating: color = 0xd6a6dc; brainY = 91; break;
         case Activity::responding: color = 0xf3ba73; brainY = 86; break;
-        case Activity::correctable: color = 0xc097d6; break;
-        case Activity::confused: color = 0xcf7f94; brainY = 93; break;
         case Activity::settling: color = 0xa6bab4; brainY = 93; break;
         case Activity::waiting: color = 0x75a7a1; break;
         default: break;
@@ -87,17 +85,15 @@ void Tank::show(Activity activity) {
     brainY_ = brainY;
 }
 
-void Tank::vitals(unsigned mood, unsigned vitality, double growth) {
+void Tank::vitals(unsigned mood, unsigned vitality) {
     vitality_ = vitality;
-    growthPixels_ = static_cast<int>(std::min(9.0, growth * 0.9));
     if (mood == mood_) return;
     mood_ = mood;
     const auto color = lv_color_mix(lv_color_hex(0xe99e88), lv_color_hex(0x746b91), mood * 255 / 100);
     lv_obj_set_style_bg_color(brain_, color, LV_PART_MAIN);
 }
 
-void Tank::daylight(DayPhase phase, unsigned physicalStage) {
-    physicalStage_ = physicalStage;
+void Tank::daylight(DayPhase phase) {
     if (phase == daylight_) return;
     daylight_ = phase;
     std::uint32_t background = 0x0d1721;
@@ -126,9 +122,9 @@ void Tank::animate(std::uint64_t now) {
     const auto drift = static_cast<int>(std::lround((1.0 + vitality_ * 0.04) * std::sin(time * rhythm)));
     const auto posture = (100 - static_cast<int>(mood_)) / 18;
     const auto breath = static_cast<int>(std::lround(2 * std::sin(time * 1.9)));
-    const auto size = breath + growthPixels_ + static_cast<int>(physicalStage_) * 2;
-    lv_obj_set_pos(brain_, 108 - size / 2, brainY_ + drift + posture - growthPixels_ / 2);
-    lv_obj_set_size(brain_, 104 + size, 73 + size);
+    const auto size = 104 + breath;
+    lv_obj_set_pos(brain_, 108 - size / 2, brainY_ + drift + posture);
+    lv_obj_set_size(brain_, size, 73);
 
     const auto surfaceY = 71 + static_cast<int>(std::lround(2 * std::sin(time * 1.55)));
     lv_obj_set_y(surface_, surfaceY);
@@ -163,18 +159,16 @@ void Tank::pressButton(bool pressed) {
 
 const char* windowTitle(Activity activity) {
     switch (activity) {
-        case Activity::waiting: return "缸中之脑 · 单击投喂 · 双击唤醒 · 长按说话";
-        case Activity::listening: return "缸中之脑 · 正在收音 · 松开结束";
+        case Activity::waiting: return "缸中之脑 · 单击投喂 · 双击唤醒";
+        case Activity::listening: return "缸中之脑 · 正在收音";
         case Activity::understanding: return "缸中之脑 · 听见了";
         case Activity::noticed: return "缸中之脑 · 察觉";
         case Activity::hesitating: return "缸中之脑 · 迟疑";
-        case Activity::correctable: return "缸中之脑 · 可以说「没错」或「不对」";
-        case Activity::confused: return "缸中之脑 · 困惑";
         case Activity::settling: return "缸中之脑 · 平复";
         case Activity::responding: return "缸中之脑 · 正在回应";
         case Activity::requestPermission: return "缸中之脑 · 等待麦克风授权";
         case Activity::permission: return "缸中之脑 · 请在系统设置 → 隐私与安全性 → 麦克风中授权";
-        case Activity::missingResources: return "缸中之脑 · 缺少离线语音模型或素材";
+        case Activity::missingResources: return "缸中之脑 · 语音素材或识别模型不可用";
         case Activity::unavailable: return "缸中之脑 · 无法打开麦克风或扬声器";
     }
     return "缸中之脑";

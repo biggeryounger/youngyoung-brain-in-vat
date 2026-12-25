@@ -39,15 +39,12 @@ public:
     bool recording() const { return speech_.recording(); }
     Recording poll();
     void discardInput();
-    void beginHold();
-    Recording hold(bool release);
     void interrupt();
 
 private:
     SDL_AudioDeviceID capture_ = 0;
     SDL_AudioDeviceID speaker_ = 0;
     SpeechBuffer speech_;
-    Recording held_;
     bool capturePaused_ = false;
     std::uint64_t captureResumeAt_ = 0;
 };

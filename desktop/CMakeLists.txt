@@ -80,8 +80,7 @@ set_source_files_properties("${VAT_FONT}" PROPERTIES MACOSX_PACKAGE_LOCATION Res
 include(cmake/Sherpa.cmake)
 
 set(VAT_VOICE_ASSETS
-    voice/water.wav voice/cold.wav voice/down.wav voice/quiet.wav voice/inside.wav
-    voice/light.wav voice/murmur.wav
+    voice/murmur.wav
 )
 set_source_files_properties(${VAT_VOICE_ASSETS} PROPERTIES MACOSX_PACKAGE_LOCATION Resources/voice)
 set(VAT_FONT_LICENSE "${CMAKE_CURRENT_SOURCE_DIR}/font/NotoSansSC-OFL.txt")
@@ -137,10 +136,8 @@ if(BUILD_TESTING)
     set(speech_fixtures "${PROJECT_SOURCE_DIR}/tests/fixtures/speech")
     add_test(NAME vat_local_recognition_tests COMMAND vat_desktop_speech_tests
         "$<TARGET_BUNDLE_CONTENT_DIR:vat_desktop>/Resources" "${VAT_SPEECH_MODEL}"
-        "${speech_fixtures}/rain.wav" "${speech_fixtures}/alternate-rain.wav"
-        "${speech_fixtures}/cold-phrase.wav" "${speech_fixtures}/unknown.wav"
-        "${speech_fixtures}/feed.wav" "${speech_fixtures}/wake.wav"
-        "${speech_fixtures}/no.wav" "${speech_fixtures}/yes.wav"
+        "${speech_fixtures}/unknown.wav" "${speech_fixtures}/feed.wav"
+        "${speech_fixtures}/wake.wav"
     )
     if(VAT_DIALOGUE)
         add_executable(vat_dialogue_tests ../tests/desktop_dialogue_test.cpp dialogue.cpp synth.cpp voice.cpp)

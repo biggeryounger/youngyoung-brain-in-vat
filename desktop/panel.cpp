@@ -100,12 +100,6 @@ void Panel::heard(const std::string& text) {
     redraw();
 }
 
-void Panel::imagery(const std::string& text) {
-    if (header_.empty()) header_ = "◆ ";
-    header_ += " · 联想 " + text;
-    redraw();
-}
-
 void Panel::streaming(const std::string& partial) {
     if (header_.empty()) header_ = "◆ ";
     preview_ = "\n[回应] " + bounded(partial, maxStreamChars) + "\n";
