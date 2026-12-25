@@ -108,15 +108,17 @@ void Panel::imagery(const std::string& text) {
 
 void Panel::streaming(const std::string& partial) {
     if (header_.empty()) header_ = "◆ ";
-    preview_ = "\n[思考] " + bounded(partial, maxStreamChars) + "\n";
+    preview_ = "\n[回应] " + bounded(partial, maxStreamChars) + "\n";
     redraw();
 }
 
 void Panel::turn(const DialogueTrace& trace) {
     std::string block = (header_.empty() ? std::string("◆ ") : header_) +
-        " · " + trace.outcome + " " + std::to_string(trace.elapsedMs) + " ms\n" +
-        "[思考] " + (trace.thinking.empty() ? "（没有思考内容）" : trace.thinking) + "\n" +
-        "[输出] " + (trace.output.empty() ? "（没有回答）" : trace.output) + "\n" +
+        " · " + trace.outcome + " " + std::to_string(trace.elapsedMs) + " ms\n";
+    if (!trace.thinking.empty()) {
+        block += "[思考] " + trace.thinking + "\n";
+    }
+    block += "[输出] " + (trace.output.empty() ? "（没有回答）" : trace.output) + "\n" +
         "[输入] " + trace.prompt + "\n";
     header_.clear();
     commit(block);

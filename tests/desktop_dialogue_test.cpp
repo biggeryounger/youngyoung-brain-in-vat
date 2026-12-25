@@ -62,14 +62,15 @@ int checkTrace(const DialogueResult& result, const std::string& heard,
                    "prompt carries history said") != 0) return 1;
     }
     if (expect(result.answer.has_value(), "answer present") != 0) return 1;
-    if (expect(!trace.thinking.empty(), "thinking shown") != 0) return 1;
+    // Chat (non-thinking) mode: no separate thinking phase is generated.
+    if (expect(trace.thinking.empty(), "chat mode skips thinking") != 0) return 1;
     if (expect(!trace.output.empty(), "output shown") != 0) return 1;
     if (expect(trace.output == *result.answer, "output matches the answer") != 0) return 1;
     if (expect(trace.outcome == "本地模型", "local model outcome") != 0) return 1;
     if (expect(trace.elapsedMs > 0, "elapsed measured") != 0) return 1;
-    // Spoken answers are bounded by the grammar (40 codepoints); allow the
+    // Spoken answers are bounded by the grammar (64 codepoints); allow the
     // corresponding UTF-8 byte length.
-    if (expect(result.answer->size() <= 120, "answer stays short") != 0) return 1;
+    if (expect(result.answer->size() <= 192, "answer stays short") != 0) return 1;
     if (expect(result.answer->find('<') == std::string::npos, "no template tokens") != 0) return 1;
     // The nurture snapshots differ, so the model input must differ too.
     // Spoken answers usually differ as well (temp 0.6) but may coincide.
@@ -104,6 +105,7 @@ int main(int argc, char** argv) {
     const auto second = coached.save();
 
     std::string earlierPrompt;
+    std::string earlierAnswer;
     std::vector<DialogueTurn> history;
     for (const auto& snapshot : {first, second}) {
         Brain playing(7, {1, 20});
@@ -133,7 +135,15 @@ int main(int argc, char** argv) {
             return 1;
         }
         if (expect(generated->trace->imagery == "水 → 冷", "trace imagery") != 0) return 1;
+        // With the presence penalty the brain must not re-emit its own
+        // previous answer verbatim.
+        if (expect(earlierAnswer.empty() || earlierAnswer != *generated->answer,
+                   "the brain does not repeat itself verbatim") != 0) {
+            std::cerr << "repeated answer: " << earlierAnswer << "\n";
+            return 1;
+        }
         earlierPrompt = generated->trace->prompt;
+        earlierAnswer = *generated->answer;
         std::cout << *generated->answer << " (" << milliseconds << " ms, thinking "
                   << generated->trace->thinking.size() << " chars)\n";
         if (history.empty()) history.push_back({"窗外有雨", *generated->answer});

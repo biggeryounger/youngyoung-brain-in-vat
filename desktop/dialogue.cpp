@@ -68,7 +68,9 @@ std::string buildPrompt(const DialogueInput& input) {
         }
     }
     prompt += "【对方刚才说】" + clipped(input.heard) + "<|im_end|>\n"
-        "<|im_start|>assistant\n<think>\n";
+        // Qwen3 chat (non-thinking) mode: an empty think block precedes the
+        // spoken answer, so the completion itself is the reply.
+        "<|im_start|>assistant\n<think>\n\n</think>\n\n";
     return prompt;
 }
 
@@ -76,9 +78,7 @@ std::string buildPrompt(const DialogueInput& input) {
 // sentence, which is then voiced through local speech synthesis. The grammar
 // only bounds the length and keeps the completion away from template tokens.
 std::string buildGrammar() {
-    return "root ::= think \"</think>\" \"\\n\"? answer\n"
-           "think ::= [^<]*\n"
-           "answer ::= [^<\\r\\n]{1,40}\n";
+    return "root ::= [^\\r\\n<]{1,64}\n";
 }
 
 std::string runCompletion(const std::string& runner, const std::string& model,
@@ -86,8 +86,14 @@ std::string runCompletion(const std::string& runner, const std::string& model,
                           const std::atomic<bool>& stopping, std::chrono::milliseconds timeout,
                           const std::function<void(const std::string&)>& streamed) {
     std::vector<std::string> arguments{
-        runner, "-m", model, "-t", "4", "-c", "1536", "-n", "560",
-        "--temp", "0.6", "--top-p", "0.95", "--top-k", "20",
+        runner, "-m", model, "-t", "4", "-c", "1536", "-n", "120",
+        "--temp", "0.7", "--top-p", "0.95", "--top-k", "20",
+        // Quantized Qwen3 models tend to re-emit their own earlier answers
+        // from the session history; Qwen recommends a presence penalty, and
+        // DRY specifically discourages repeating whole sentences.
+        "--presence-penalty", "1.2", "--repeat-penalty", "1.1",
+        "--dry-penalty-last-n", "1024", "--dry-multiplier", "1.0",
+        "--dry-allowed-length", "4",
         "-ngl", "0", "--no-conversation", "--no-display-prompt", "--simple-io",
         "--no-warmup", "--grammar", grammar, "-p", prompt,
     };
@@ -221,22 +227,33 @@ DialogueResult Dialogue::generate(const DialogueInput& input) const {
         std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::steady_clock::now() - startedAt).count());
 
-    constexpr std::string_view boundary = "</think>";
+    // Chat (non-thinking) mode: the whole completion is the spoken answer.
     DialogueResult result;
     result.trace = trace;
-    const auto split = raw.find(boundary);
-    if (raw.empty() || split == std::string::npos) {
-        result.trace->thinking = trim(raw);
-        result.trace->outcome = "无有效回答，已回落";
-        return result;
+    // Drop emoji: the speech synthesizer cannot voice them and the persona
+    // keeps the spoken line textual.
+    std::string answer;
+    for (std::size_t i = 0; i < raw.size();) {
+        const auto byte = static_cast<unsigned char>(raw[i]);
+        std::size_t length = 1;
+        std::uint32_t codepoint = byte;
+        if (byte >= 0xF0) { length = 4; codepoint = byte & 0x07; }
+        else if (byte >= 0xE0) { length = 3; codepoint = byte & 0x0F; }
+        else if (byte >= 0xC0) { length = 2; codepoint = byte & 0x1F; }
+        if (length > 1 && i + length <= raw.size()) {
+            for (std::size_t c = 1; c < length; ++c) {
+                codepoint = (codepoint << 6) | (static_cast<unsigned char>(raw[i + c]) & 0x3F);
+            }
+        }
+        if (codepoint < 0x1F000) answer.append(raw, i, length);
+        i += length;
     }
-    result.trace->thinking = trim(raw.substr(0, split));
-    const auto answer = trim(raw.substr(split + boundary.size()));
-    result.trace->output = answer;
+    answer = trim(answer);
     if (answer.empty()) {
         result.trace->outcome = "无有效回答，已回落";
         return result;
     }
+    result.trace->output = answer;
     result.trace->outcome = "本地模型";
     result.answer = answer;
     return result;
