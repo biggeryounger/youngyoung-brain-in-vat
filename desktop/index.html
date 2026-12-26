@@ -8,7 +8,7 @@
   body { margin: 0; background: #0c1218; color: #e4edeb; font: 16px system-ui; }
   main { margin: auto; max-width: 600px; padding: 32px 20px; }
   h1 { font-size: 24px; font-weight: 600; }
-  canvas { display: block; width: min(100%, 480px); image-rendering: pixelated; background: #080c10; }
+  canvas { display: block; width: min(100%, 480px); image-rendering: pixelated; }
   output { display: block; margin-top: 16px; }
   dl { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; }
   dl div { border: 1px solid #30464d; border-radius: 8px; padding: 12px; }
@@ -56,6 +56,7 @@ const context = screen.getContext('2d');
 const image = context.createImageData(screen.width, screen.height);
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 let live = 'disconnected';
+let sleeping = false;
 let event = null;
 let quota = {};
 const button = document.querySelector('#button');
@@ -65,8 +66,12 @@ const phase = document.querySelector('#phase');
 const link = document.querySelector('#link');
 const testResult = document.querySelector('#test-result');
 let linkEnabled = true;
+let linkRequest = null;
+let statusAvailable = false;
+let showLinkResult = false;
 
 async function updateTest(path, control) {
+  showLinkResult = false;
   control.disabled = true;
   try {
     const response = await fetch(path, {method: 'POST', signal: AbortSignal.timeout(3000)});
@@ -80,7 +85,27 @@ async function updateTest(path, control) {
 }
 
 clock.addEventListener('change', () => updateTest('/clock/' + clock.value, clock));
-link.addEventListener('click', () => updateTest('/link/' + (linkEnabled ? 'off' : 'on'), link));
+link.addEventListener('click', async () => {
+  if (linkRequest) return;
+  showLinkResult = false;
+  const target = !linkEnabled;
+  linkRequest = {target, accepted: false, deadline: performance.now() + 5000};
+  link.disabled = true;
+  link.textContent = target ? '正在恢复连接…' : '正在断开连接…';
+  testResult.textContent = link.textContent;
+  try {
+    const response = await fetch('/link/' + (target ? 'on' : 'off'), {
+      method: 'POST', signal: AbortSignal.timeout(3000)
+    });
+    if (!response.ok) throw new Error('Link control unavailable');
+    linkRequest.accepted = true;
+  } catch {
+    linkRequest = null;
+    link.textContent = linkEnabled ? '断开 Codex 连接' : '恢复 Codex 连接';
+    link.disabled = !statusAvailable;
+    testResult.textContent = '连接设置未更新，请重试';
+  }
+});
 let buttonRequests = Promise.resolve();
 let presses = null;
 
@@ -137,27 +162,47 @@ async function get(path) {
 async function pollStatus() {
   try {
     const snapshot = await (await get('/status')).json();
+    statusAvailable = true;
     live = snapshot.state;
+    sleeping = snapshot.sleeping;
     event = snapshot.event;
     quota = snapshot.quota;
     linkEnabled = snapshot.linkEnabled;
     if (!clock.disabled) clock.value = snapshot.clockOverride ?? 'local';
-    link.textContent = linkEnabled ? '断开 Codex 连接' : '恢复 Codex 连接';
-    link.disabled = false;
+    if (linkRequest?.accepted && linkEnabled === linkRequest.target) {
+      showLinkResult = true;
+      linkRequest = null;
+    }
+    if (showLinkResult) {
+      testResult.textContent = !linkEnabled ? 'Codex 连接已断开'
+        : live === 'disconnected' ? '已开启连接，等待 Codex 桌面应用'
+        : event ? '已恢复连接，已收到新的 Codex 会话事件'
+        : '已恢复连接，发送一条 Codex 消息可触发画面变化';
+    }
     phase.textContent = ['早晨', '白天', '夜晚'][snapshot.dayPhase];
     const message = '已投喂 ' + snapshot.feedCount + ' 次'
       + (snapshot.openResult === 'failed' ? ' · 打开 Codex 失败' : '')
       + (snapshot.saveFailed ? ' · 存档失败' : '');
     if (buttonResult.textContent !== message) buttonResult.textContent = message;
   } catch {
+    statusAvailable = false;
     live = 'disconnected';
+    sleeping = false;
     event = null;
     for (const value of Object.values(quota)) value.status = 'cached';
   }
+  if (linkRequest?.accepted && performance.now() >= linkRequest.deadline) {
+    testResult.textContent = '尚未确认连接状态，请重试';
+    linkRequest = null;
+  }
+  if (!linkRequest) {
+    link.textContent = linkEnabled ? '断开 Codex 连接' : '恢复 Codex 连接';
+    link.disabled = !statusAvailable;
+  }
   renderQuota();
-  const caption = labels[live] + ' · ' + live;
+  const caption = sleeping ? '休眠中 · Codex 额度已用尽' : labels[live] + ' · ' + live;
   if (caption !== status.textContent) status.textContent = caption;
-  connection.textContent = live === 'disconnected' ? (linkEnabled ? '等待 Codex 桌面应用' : 'Codex 连接已断开')
+  connection.textContent = !statusAvailable ? '无法连接本地模拟器' : live === 'disconnected' ? (linkEnabled ? '等待 Codex 桌面应用' : 'Codex 连接已断开')
     : event ? '已收到 Codex 会话事件' : '已发现 Codex，等待会话事件';
   setTimeout(pollStatus, 180);
 }
@@ -172,13 +217,13 @@ async function draw() {
       image.data[i * 4] = ((pixel >> 11) & 31) * 255 / 31;
       image.data[i * 4 + 1] = ((pixel >> 5) & 63) * 255 / 63;
       image.data[i * 4 + 2] = (pixel & 31) * 255 / 31;
-      image.data[i * 4 + 3] = 255;
+      image.data[i * 4 + 3] = pixel === 0xf81f ? 0 : 255;
     }
     context.putImageData(image, 0, 0);
   } catch {
     context.clearRect(0, 0, screen.width, screen.height);
   }
-  setTimeout(draw, 80);
+  setTimeout(draw, reducedMotion.matches ? 180 : 30);
 }
 
 pollStatus();

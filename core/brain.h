@@ -5,6 +5,7 @@
 
 #define BRAIN_WIDTH 160
 #define BRAIN_HEIGHT 128
+#define BRAIN_TRANSPARENT 0xf81f /* Reserved RGB565 color key. */
 
 typedef enum {
     BRAIN_IDLE, BRAIN_THINKING, BRAIN_RUNNING, BRAIN_WAITING,
@@ -20,6 +21,15 @@ typedef struct {
     uint32_t fed_ms;
     uint32_t feed_count;
     uint8_t hour;
+    uint8_t reduced_motion;
+    uint16_t connection_from;
+    uint16_t connection_target;
+    uint32_t connection_ms;
+    uint32_t wave_phase;
+    uint32_t activity_ms;
+    uint16_t activity_from;
+    uint16_t activity_target;
+    uint8_t sleeping;
 } Brain;
 
 const char *brain_state_name(BrainState state);

@@ -13,7 +13,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from quota import BINARY, Quota
+from quota import BINARY, Quota, exhausted
 import storage
 
 HOOKS = {
@@ -24,7 +24,7 @@ HOOKS = {
     'PreToolUse': 'running',
     'PostToolUse': 'thinking',
     'PermissionRequest': 'approval',
-    'Stop': 'success',
+    'Stop': 'idle',
     'Interrupt': 'idle',
     'SessionEnd': 'idle',
 }
@@ -95,7 +95,12 @@ def hook_config():
 class Brain(ctypes.Structure):
     _fields_ = [('state', ctypes.c_int), ('changed_ms', ctypes.c_uint32),
                 ('vitality', ctypes.c_int8), ('mood', ctypes.c_int8),
-                ('fed_ms', ctypes.c_uint32), ('feed_count', ctypes.c_uint32), ('hour', ctypes.c_uint8)]
+                ('fed_ms', ctypes.c_uint32), ('feed_count', ctypes.c_uint32), ('hour', ctypes.c_uint8),
+                ('reduced_motion', ctypes.c_uint8), ('connection_from', ctypes.c_uint16),
+                ('connection_target', ctypes.c_uint16), ('connection_ms', ctypes.c_uint32),
+                ('wave_phase', ctypes.c_uint32), ('activity_ms', ctypes.c_uint32),
+                ('activity_from', ctypes.c_uint16), ('activity_target', ctypes.c_uint16),
+                ('sleeping', ctypes.c_uint8)]
 
 
 class Button(ctypes.Structure):
@@ -212,7 +217,8 @@ class Bridge:
             if running and event and event['sequence'] > max(self.started, self.last_event):
                 self.last_event = event['sequence']
                 self.hook_event = event['event']
-                self.set_state(event['state'], event['sessionId'])
+                state = 'idle' if event['event'] == 'Stop' else event['state']
+                self.set_state(state, event['sessionId'])
             self.core.lib.brain_tick(self.brain, milliseconds())
             self.publish(self.snapshot['sessionId'])
 
@@ -273,8 +279,10 @@ def serve(port, core, quota, save):
                 content_type = 'text/html; charset=utf-8'
             elif self.path == '/status':
                 with bridge.lock:
+                    now = int(time.time())
+                    allowances = quota.snapshot(now)
                     body = json.dumps({**bridge.snapshot, 'event': bridge.hook_event,
-                                       'quota': quota.snapshot(int(time.time())),
+                                       'quota': allowances, 'sleeping': exhausted(allowances, now),
                                        'feedCount': bridge.brain.feed_count,
                                        'openResult': bridge.open_result,
                                        'saveFailed': bridge.save_failed,
@@ -283,14 +291,16 @@ def serve(port, core, quota, save):
                                        'dayPhase': core.lib.brain_day_phase(bridge.current_hour())}).encode()
                 content_type = 'application/json'
             elif self.path in ('/frame', '/frame?motion=off'):
-                allowances = quota.snapshot(int(time.time()))
+                now = int(time.time())
+                allowances = quota.snapshot(now)
                 with bridge.lock:
-                    brain = Brain(bridge.brain.state, bridge.brain.changed_ms,
-                                  allowances['vitality'].get('remaining', -1),
-                                  allowances['mood'].get('remaining', -1),
-                                  bridge.brain.fed_ms, bridge.brain.feed_count, bridge.current_hour())
-                now = brain.changed_ms if self.path.endswith('motion=off') else milliseconds()
-                body = core.frame(brain, now)
+                    brain = Brain.from_buffer_copy(bridge.brain)
+                    brain.vitality = allowances['vitality'].get('remaining', -1)
+                    brain.mood = allowances['mood'].get('remaining', -1)
+                    brain.hour = bridge.current_hour()
+                    brain.sleeping = exhausted(allowances, now)
+                brain.reduced_motion = self.path.endswith('motion=off')
+                body = core.frame(brain, milliseconds())
                 content_type = 'application/octet-stream'
             else:
                 self.send_error(404)

@@ -59,9 +59,17 @@ def map_windows(result, now):
         for name, minutes in WINDOWS.items():
             if duration == minutes:
                 mapped[name] = {
-                    'remaining': 100 - round(used), 'updatedAt': now, 'resetsAt': reset,
+                    'remaining': 0 if used == 100 else max(1, 100 - round(used)),
+                    'updatedAt': now, 'resetsAt': reset,
                 }
     return mapped
+
+
+
+def exhausted(snapshot, now):
+    return any(value.get('remaining') == 0
+               and (value.get('resetsAt') is None or value['resetsAt'] > now)
+               for value in snapshot.values())
 
 
 class Quota:
