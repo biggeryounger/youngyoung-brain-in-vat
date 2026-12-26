@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>缸中之脑</title>
+<style>
+  * { box-sizing: border-box }
+  body { margin: 0; background: #0c1218; color: #e4edeb; font: 16px system-ui; }
+  main { margin: auto; max-width: 600px; padding: 32px 20px; }
+  h1 { font-size: 24px; font-weight: 600; }
+  canvas { display: block; width: min(100%, 480px); image-rendering: pixelated; background: #080c10; }
+  output { display: block; margin-top: 16px; }
+  dl { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; }
+  dl div { border: 1px solid #30464d; border-radius: 8px; padding: 12px; }
+  dt { color: #a6bdbb; font-size: 14px; }
+  button { touch-action: none; padding: 10px 16px; margin-top: 8px; font: inherit; }
+  dd { margin: 4px 0 0; font-variant-numeric: tabular-nums; }
+  #connection { color: #a6bdbb; font-size: 14px; }
+</style>
+<main>
+  <h1>缸中之脑</h1>
+  <canvas id="screen" width="160" height="128" aria-label="缸中之脑模拟屏幕"></canvas>
+  <output id="status" aria-live="polite">未连接 · disconnected</output>
+  <p id="connection"></p>
+  <dl>
+    <div><dt>活力 · 五小时</dt><dd id="vitality">不可用</dd></div>
+    <div><dt>心情 · 每周</dt><dd id="mood">不可用</dd></div>
+  </dl>
+  <button id="button" type="button" aria-describedby="button-help">模拟按键</button>
+  <p id="button-help">单击投喂，双击打开 Codex</p>
+  <p id="button-result" aria-live="polite"></p>
+  <details>
+    <summary>昼夜和断连测试</summary>
+    <p><label for="clock">时钟</label>
+      <select id="clock">
+        <option value="local">本地时钟</option>
+        <option value="7">07:00 · 早晨</option>
+        <option value="13">13:00 · 白天</option>
+        <option value="22">22:00 · 夜晚</option>
+      </select>
+      <output id="phase"></output>
+    </p>
+    <button id="link" type="button" disabled>断开 Codex 连接</button>
+    <p id="test-result" aria-live="polite"></p>
+  </details>
+</main>
+<script>
+const labels = {
+  idle: '平静漂浮', thinking: '思考中', running: '执行中', waiting: '等待输入',
+  approval: '请回到 Codex 确认', success: '回合完成', error: '出现错误', disconnected: '未连接'
+};
+const connection = document.querySelector('#connection');
+const status = document.querySelector('#status');
+const screen = document.querySelector('#screen');
+const context = screen.getContext('2d');
+const image = context.createImageData(screen.width, screen.height);
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+let live = 'disconnected';
+let event = null;
+let quota = {};
+const button = document.querySelector('#button');
+const buttonResult = document.querySelector('#button-result');
+const clock = document.querySelector('#clock');
+const phase = document.querySelector('#phase');
+const link = document.querySelector('#link');
+const testResult = document.querySelector('#test-result');
+let linkEnabled = true;
+
+async function updateTest(path, control) {
+  control.disabled = true;
+  try {
+    const response = await fetch(path, {method: 'POST', signal: AbortSignal.timeout(3000)});
+    if (!response.ok) throw new Error('Test control unavailable');
+    testResult.textContent = '';
+  } catch {
+    testResult.textContent = '设置未更新';
+  } finally {
+    control.disabled = false;
+  }
+}
+
+clock.addEventListener('change', () => updateTest('/clock/' + clock.value, clock));
+link.addEventListener('click', () => updateTest('/link/' + (linkEnabled ? 'off' : 'on'), link));
+let buttonRequests = Promise.resolve();
+let presses = null;
+
+function sendButton(event) {
+  buttonRequests = buttonRequests.then(async () => {
+    const response = await fetch('/button/' + event, {
+      method: 'POST', signal: AbortSignal.timeout(6000)
+    });
+    if (!response.ok) throw new Error('Button unavailable');
+  }).catch(() => { buttonResult.textContent = '按键暂不可用'; });
+}
+
+function finishPress(identity, event) {
+  if (presses !== identity) return;
+  presses = null;
+  sendButton(event);
+}
+
+button.addEventListener('pointerdown', event => {
+  if (event.button !== 0 || presses !== null) return;
+  presses = event.pointerId;
+  button.setPointerCapture(event.pointerId);
+  sendButton('down');
+});
+button.addEventListener('pointerup', event => finishPress(event.pointerId, 'up'));
+button.addEventListener('lostpointercapture', event => finishPress(event.pointerId, 'cancel'));
+button.addEventListener('keydown', event => {
+  if (event.key !== ' ' && event.key !== 'Enter') return;
+  event.preventDefault();
+  if (!event.repeat && presses === null) {
+    presses = event.key;
+    sendButton('down');
+  }
+});
+button.addEventListener('keyup', event => finishPress(event.key, 'up'));
+button.addEventListener('blur', () => {
+  if (presses !== null) finishPress(presses, 'cancel');
+});
+
+function renderQuota() {
+  for (const name of ['vitality', 'mood']) {
+    const value = quota[name];
+    document.querySelector('#' + name).textContent = value?.remaining === undefined
+      ? '不可用' : value.remaining + '%' + (value.status === 'cached' ? ' · 缓存' : '');
+  }
+}
+
+async function get(path) {
+  const response = await fetch(path, {signal: AbortSignal.timeout(2500)});
+  if (!response.ok) throw new Error('Bridge unavailable');
+  return response;
+}
+
+async function pollStatus() {
+  try {
+    const snapshot = await (await get('/status')).json();
+    live = snapshot.state;
+    event = snapshot.event;
+    quota = snapshot.quota;
+    linkEnabled = snapshot.linkEnabled;
+    if (!clock.disabled) clock.value = snapshot.clockOverride ?? 'local';
+    link.textContent = linkEnabled ? '断开 Codex 连接' : '恢复 Codex 连接';
+    link.disabled = false;
+    phase.textContent = ['早晨', '白天', '夜晚'][snapshot.dayPhase];
+    const message = '已投喂 ' + snapshot.feedCount + ' 次'
+      + (snapshot.openResult === 'failed' ? ' · 打开 Codex 失败' : '')
+      + (snapshot.saveFailed ? ' · 存档失败' : '');
+    if (buttonResult.textContent !== message) buttonResult.textContent = message;
+  } catch {
+    live = 'disconnected';
+    event = null;
+    for (const value of Object.values(quota)) value.status = 'cached';
+  }
+  renderQuota();
+  const caption = labels[live] + ' · ' + live;
+  if (caption !== status.textContent) status.textContent = caption;
+  connection.textContent = live === 'disconnected' ? (linkEnabled ? '等待 Codex 桌面应用' : 'Codex 连接已断开')
+    : event ? '已收到 Codex 会话事件' : '已发现 Codex，等待会话事件';
+  setTimeout(pollStatus, 180);
+}
+
+async function draw() {
+  try {
+    const response = await get(reducedMotion.matches ? '/frame?motion=off' : '/frame');
+    const pixels = new DataView(await response.arrayBuffer());
+    if (pixels.byteLength !== screen.width * screen.height * 2) throw new Error('Invalid frame');
+    for (let i = 0; i < pixels.byteLength / 2; i++) {
+      const pixel = pixels.getUint16(i * 2, true);
+      image.data[i * 4] = ((pixel >> 11) & 31) * 255 / 31;
+      image.data[i * 4 + 1] = ((pixel >> 5) & 63) * 255 / 63;
+      image.data[i * 4 + 2] = (pixel & 31) * 255 / 31;
+      image.data[i * 4 + 3] = 255;
+    }
+    context.putImageData(image, 0, 0);
+  } catch {
+    context.clearRect(0, 0, screen.width, screen.height);
+  }
+  setTimeout(draw, 80);
+}
+
+pollStatus();
+draw();
+</script>
