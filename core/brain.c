@@ -9,7 +9,9 @@ static const char *const names[] = {
     "approval", "success", "error", "disconnected"
 };
 
-enum { CONNECTION_FULL = 1000, CONNECTION_MS = 680, BRAIN_CENTER_X = 70 };
+enum { CONNECTION_FULL = 1000, CONNECTION_MS = 680 };
+// Brain breathing region; keep in step with BRAIN_BODY in art/build_frames.py.
+enum { BRAIN_CX = 66, BRAIN_CY = 82, BRAIN_RX = 41, BRAIN_RY = 46 };
 
 static bool active_state(BrainState state)
 {
@@ -24,12 +26,6 @@ static int transition_at(int from, int target, uint32_t age, bool reduced)
     int progress = (int)(age * 1000 / CONNECTION_MS);
     int eased = progress * progress / 1000 * (3000 - 2 * progress) / 1000;
     return from + (target - from) * eased / 1000;
-}
-
-static int connection_at(const Brain *brain, uint32_t now)
-{
-    return transition_at(brain->connection_from, brain->connection_target,
-                         now - brain->connection_ms, brain->reduced_motion);
 }
 
 static int activity_at(const Brain *brain, uint32_t now)
@@ -53,7 +49,9 @@ void brain_set_state(Brain *brain, BrainState state, uint32_t now_ms)
     if ((unsigned)state < BRAIN_STATE_COUNT && brain->state != state) {
         int target = state != BRAIN_DISCONNECTED ? CONNECTION_FULL : 0;
         if (target != brain->connection_target) {
-            brain->connection_from = connection_at(brain, now_ms);
+            brain->connection_from = transition_at(brain->connection_from,
+                brain->connection_target, now_ms - brain->connection_ms,
+                brain->reduced_motion);
             brain->connection_target = target;
             brain->connection_ms = now_ms;
         }
@@ -77,9 +75,11 @@ void brain_tick(Brain *brain, uint32_t now_ms)
     }
 }
 
-static bool ellipse(int x, int y, int rx, int ry)
+static unsigned triangle(uint32_t time, unsigned period, unsigned amplitude)
 {
-    return x * x * ry * ry + y * y * rx * rx <= rx * rx * ry * ry;
+    unsigned phase = time % period;
+    unsigned half = period / 2;
+    return (phase <= half ? phase : period - phase) * amplitude / half;
 }
 
 static const uint16_t digits[] = {
@@ -165,83 +165,8 @@ static void draw_bubble(uint16_t *pixels, int y, int x, int center, int radius,
     }
 }
 
-static int cable_center(int start, int tip, int depth, int length, int bend, int sway)
-{
-    int t = depth * 128 / length;
-    int inverse = 128 - t;
-    int upper = start + bend + sway;
-    int lower = tip - bend / 2 + sway / 2;
-    // Fixed endpoints with two interior control points for slack and gentle sway.
-    return (inverse * inverse * (inverse * start + 3 * t * upper)
-            + t * t * (3 * inverse * lower + t * tip)) / (128 * 128 * 128);
-}
-
-enum { SIGNAL_PERIOD = 1700, INPUT_END = 560, OUTPUT_START = 1060 };
-
-typedef struct {
-    int tip_x;
-    int tip_y;
-    int center;
-    uint16_t signal;
-    int bend_direction;
-} LeadRow;
-
-static LeadRow lead_row(int y, int tip_x, int tip_y, int start_x, int bend,
-                        uint16_t light, bool output, bool active, unsigned signal_time,
-                        uint32_t now, bool reduced)
-{
-    LeadRow row = {tip_x, tip_y, -10, 0, output ? -1 : 1};
-    if (tip_y <= 0 || y > tip_y) {
-        return row;
-    }
-    int side = output ? -1 : 1;
-    int sway = reduced ? 0 : side * (breath_at(now + (output ? 950 : 0)) - 50) / 9;
-    row.center = cable_center(start_x, tip_x, y, tip_y, bend, sway);
-    int arrival = output
-        ? OUTPUT_START + (tip_y - y) * (SIGNAL_PERIOD - OUTPUT_START) / tip_y
-        : y * INPUT_END / tip_y;
-    unsigned tail = (signal_time + SIGNAL_PERIOD - (unsigned)arrival) % SIGNAL_PERIOD;
-    if (active && (reduced || tail < 145)) {
-        row.signal = reduced ? shade(light, 60) : light;
-    }
-    return row;
-}
-
-static uint16_t lead_pixel(int x, int y, LeadRow row)
-{
-    int dy = y - row.tip_y;
-    if (row.tip_y < 0 || dy > 4) {
-        return BRAIN_TRANSPARENT;
-    }
-    // The short, angled plug narrows as it enters the groove.
-    int plug_x = x - row.tip_x - row.bend_direction * (dy + 4) / 3;
-    if (dy >= -5 && ellipse(plug_x, dy, 4, 5)) {
-        if (dy >= 2 || plug_x == 3) {
-            return 0x1106;
-        }
-        if (dy == -1 || dy == 1) {
-            return 0x21a9;
-        }
-        if (plug_x <= 0 && plug_x >= -2) {
-            return row.signal ? row.signal : 0x536d;
-        }
-        return 0x2949;
-    }
-    int dx = x - row.center;
-    if (dx < -2 || dx > 2) {
-        return BRAIN_TRANSPARENT;
-    }
-    if (row.signal && dx == 0) {
-        return row.signal;
-    }
-    if (dx == -2 || dx == 2) {
-        return 0x1126;
-    }
-    return dx == -1 ? 0x52ed : dx == 0 ? 0x3aaa : 0x21c8;
-}
-
 static uint16_t hud_pixel(int x, int y, int vitality, int mood, uint32_t wave_phase,
-                          unsigned activity, bool sleeping)
+                          unsigned activity, bool sleeping, unsigned zzz_shift)
 {
     if (x < 114 || x > 155 || y < 4 || y > 49) {
         return BRAIN_TRANSPARENT;
@@ -269,7 +194,9 @@ static uint16_t hud_pixel(int x, int y, int vitality, int mood, uint32_t wave_ph
         return value >= (x - 124) * 4 ? 0xafe7 : 0x234a;
     }
     if (sleeping && y >= 36 && y <= 49) {
-        int z = x - 119;
+        // The three letters drift as one group, wrapping across the wave band.
+        int z = x - 119 - (int)zzz_shift;
+        z = (z % 42 + 42) % 42;
         int letter = z / 9;
         int column = z % 9;
         int line = y - (44 - letter * 3);
@@ -301,117 +228,111 @@ static uint16_t hud_pixel(int x, int y, int vitality, int mood, uint32_t wave_ph
     return BRAIN_TRANSPARENT;
 }
 
+// The confirmed sheet already carries pose, glow, withered and sleep looks.
+// Every frame ships as a clean base plus its detachable lead layer.
+enum { FR_IDLE0, FR_IDLE1, FR_IDLE2, FR_IDLE3, FR_THINK0, FR_THINK1,
+       FR_WITHERED, FR_SLEEP, FRAME_ID_COUNT };
+
+static const uint8_t *const frames[] = {
+    frame_idle_0_clean_pixels, frame_idle_1_clean_pixels, frame_idle_2_clean_pixels,
+    frame_idle_3_clean_pixels, frame_thinking_0_clean_pixels, frame_thinking_1_clean_pixels,
+    frame_withered_clean_pixels, frame_sleep_clean_pixels
+};
+
+static const uint8_t *const cables[] = {
+    frame_idle_0_cable_pixels, frame_idle_1_cable_pixels, frame_idle_2_cable_pixels,
+    frame_idle_3_cable_pixels, frame_thinking_0_cable_pixels, frame_thinking_1_cable_pixels,
+    frame_withered_cable_pixels, frame_sleep_cable_pixels
+};
+
+static int frame_for(const Brain *brain, uint32_t now)
+{
+    if (brain->state == BRAIN_DISCONNECTED) {
+        return FR_SLEEP;
+    }
+    if (brain->sleeping) {
+        return FR_WITHERED;
+    }
+    if (brain->reduced_motion) {
+        return active_state(brain->state) ? FR_THINK0 : FR_IDLE0;
+    }
+    if (active_state(brain->state)) {
+        return FR_THINK0 + (int)(now / 380 % 2);
+    }
+    return (int)(now / 450 % 4);
+}
+
 void brain_scanline(const Brain *brain, uint32_t now_ms, unsigned row,
                     uint16_t pixels[BRAIN_WIDTH])
 {
     int y = (int)row;
     uint32_t animation = brain->reduced_motion ? 0 : now_ms;
     uint32_t age = now_ms - brain->connection_ms;
-    int extension = connection_at(brain, now_ms);
+    int extension = transition_at(brain->connection_from, brain->connection_target,
+                                  age, brain->reduced_motion);
     bool attached = extension == CONNECTION_FULL;
     unsigned activity = brain->sleeping ? 0 : (unsigned)activity_at(brain, now_ms);
     uint32_t wave_phase = brain->reduced_motion ? 0
         : brain->wave_phase + (now_ms - brain->changed_ms) * wave_speed(brain->state);
     bool click = attached && !brain->sleeping && !brain->reduced_motion && age >= CONNECTION_MS
         && age < CONNECTION_MS + 180;
-    int breath = breath_at(brain->sleeping ? animation / 2 : animation);
-    int scale = brain->sleeping ? 112 + breath / 50 : 155 + breath / 20;
-    if (click) {
-        int recoil = 180 - (int)(age - CONNECTION_MS);
-        scale -= recoil * 7 / 180;
-    }
-    int float_y = 80 - breath / 33;
-    int source_y = 84 + (y - float_y) * 100 / scale;
-    if (y < 49) {
-        // The top of the permanent lead stays fixed as its lower end follows the brain.
-        int seam = 84 + (49 - float_y) * 100 / scale;
-        source_y = y * seam / 49;
-    }
-    int left_tip = -5 + (float_y + scale * 7 / 100 + 5) * extension / CONNECTION_FULL;
-    int right_tip = -5 + (float_y - scale * 4 / 100 + 5) * extension / CONNECTION_FULL;
-    int left_x = 17 + (BRAIN_CENTER_X - scale * 23 / 100 - 17) * extension / CONNECTION_FULL;
-    int right_x = 91 + (BRAIN_CENTER_X + scale * 20 / 100 - 91) * extension / CONNECTION_FULL;
-    bool signaling = attached && activity > 300;
-    uint32_t signal_age = now_ms - brain->activity_ms;
-    uint32_t attached_age = age >= CONNECTION_MS ? age - CONNECTION_MS : 0;
-    if (signal_age > attached_age) {
-        signal_age = attached_age;
-    }
-    unsigned signal_time = signal_age % SIGNAL_PERIOD;
-    LeadRow input = lead_row(y, left_x, left_tip, 17, -22, 0x6fff,
-                             false, signaling, signal_time, animation, brain->reduced_motion);
-    LeadRow output = lead_row(y, right_x, right_tip, 91, -21, 0xf96c,
-                              true, signaling, signal_time, animation, brain->reduced_motion);
     unsigned phase = brain_day_phase(brain->hour);
     unsigned brightness = phase == 0 ? 89 : phase == 1 ? 100 : 66;
     int vitality = brain->vitality > 100 ? 100 : brain->vitality;
     int mood = brain->mood > 100 ? 100 : brain->mood;
+    unsigned zzz_shift = animation / 160 % 42;
+    // The whole scene floats on the breath; folds swell on inhale, deepen on exhale.
+    unsigned rise = brain->reduced_motion ? 1000
+        : (unsigned)breath_at(animation) * 1000 / 84;
+    int scale = 970 + (int)(rise * 30 / 1000);
+    int bob = brain->reduced_motion ? 0 : (int)(rise * 6 / 1000) - 3;
+    int sway = brain->reduced_motion ? 0 : (int)triangle(animation, 3400, 2) - 1;
+    // Leads pull out upward as the link drops and reseat as it returns.
+    int shift = (CONNECTION_FULL - extension) * DETACH_SHIFT / CONNECTION_FULL;
+    int frame = frame_for(brain, animation);
+    const uint8_t *art = frames[frame];
+    const uint8_t *leads = cables[frame];
 
     for (int x = 0; x < BRAIN_WIDTH; ++x) {
         pixels[x] = BRAIN_TRANSPARENT;
     }
-    static const int bubble_origins[] = {15, 33, 95, 59, 81, 104};
-    for (int i = 0; i < 6; ++i) {
-        unsigned cycle = (animation + (unsigned)i * 851) % (4900 + i * 267);
-        int travel = (int)(cycle / (49 - 3 * i));
-        int drift = (breath_at(animation + (unsigned)i * 647) - 50) / (11 + i);
-        int bubble_y = 124 - travel;
-        if (bubble_y > 18) {
-            unsigned opacity = bubble_y < 36 ? (unsigned)(bubble_y - 18) * 4 : 78;
-            int radius = 2 + i % 3;
-            draw_bubble(pixels, y, bubble_origins[i] + drift, bubble_y, radius, opacity);
-        }
-    }
 
     for (int x = 0; x < BRAIN_WIDTH; ++x) {
-        int source_x = 80 + (x - BRAIN_CENTER_X) * 100 / scale;
-        uint16_t body = sample(body_pixels, body_palette, source_x, source_y);
-        if (body != BRAIN_TRANSPARENT) {
-            if (source_y >= 61 && (body >> 11) > 10) {
-                // Dark folds deepen on exhale while the surrounding tissue expands.
-                unsigned fold = ((body >> 5) & 63) < 29 ? 82 + breath / 6 : 95 + breath / 20;
-                body = shade(body, fold);
-            }
-            if (signaling && source_y >= 64) {
-                uint16_t signal = sample(thinking_pixels, thinking_palette, source_x, source_y);
-                unsigned red = signal >> 11;
-                unsigned green = (signal >> 5) & 63;
-                unsigned blue = signal & 31;
-                bool glow = (red < 15 && green > 40 && blue > 19)
-                    || (red > 25 && green > 44 && blue < 14);
-                if (glow) {
-                    int along = source_x - 42;
-                    if (along < 0) along = 0;
-                    if (along > 76) along = 76;
-                    unsigned arrival = INPUT_END + (unsigned)along * (OUTPUT_START - INPUT_END) / 76;
-                    unsigned tail = (signal_time + SIGNAL_PERIOD - arrival) % SIGNAL_PERIOD;
-                    body = brain->reduced_motion || tail < 165 ? signal : shade(signal, 34);
-                }
-            }
-            if (click && age < CONNECTION_MS + 75) {
-                body = flash_tint(body);
-            }
-            pixels[x] = brain->sleeping ? shade(body, 55) : body;
+        int dx = x - BRAIN_CX;
+        int dy = y - BRAIN_CY;
+        long inside = (long)dx * dx * BRAIN_RY * BRAIN_RY
+            + (long)dy * dy * BRAIN_RX * BRAIN_RX;
+        long span = (long)BRAIN_RX * BRAIN_RX * BRAIN_RY * BRAIN_RY;
+        int depth = inside >= span ? 0
+            : inside * 5 <= span * 4 ? 1000
+            : (int)((span - inside) * 5000 / span);
+        int sx = x, sy = y + bob;
+        if (depth) {
+            sx = x - depth * dx * (1000 - scale) / 1000000;
+            sy -= depth * dy * (1000 - scale) / 1000000;
         }
-        if (extension) {
-            uint16_t lead = lead_pixel(x, y, input);
-            if (lead == BRAIN_TRANSPARENT) {
-                lead = lead_pixel(x, y, output);
-            }
-            if (lead != BRAIN_TRANSPARENT) {
-                pixels[x] = lead;
+        sx = sx < 0 ? 0 : sx > BRAIN_WIDTH - 1 ? BRAIN_WIDTH - 1 : sx;
+        sy = sy < 0 ? 0 : sy > BRAIN_HEIGHT - 1 ? BRAIN_HEIGHT - 1 : sy;
+        uint16_t pixel = sample(art, frames_palette, sx, sy);
+        unsigned lum = ((pixel >> 11) * 30 + ((pixel >> 5) & 63) * 75
+            + (pixel & 31) * 20) / 125;
+        if (depth && lum < 15) {
+            unsigned fold = 16 - rise * 16 / 1000;   // exhale deepens the creases
+            pixel = shade(pixel, 100 - fold * depth / 1000);
+        }
+        if (click && age < CONNECTION_MS + 75) {
+            pixel = flash_tint(pixel);
+        }
+        if (shift || sway || bob) {
+            uint16_t cable = sample(leads, frames_palette, x + sway,
+                                    y + bob + shift);
+            if (cable != BRAIN_TRANSPARENT) {
+                pixel = cable;
             }
         }
-        // Extend the permanent lead inward from the collar into the central fold.
-        int socket_y = source_y - 60;
-        int socket_x = source_x - (81 - socket_y / 2);
-        if (socket_y >= 0 && socket_y <= 12 && body != BRAIN_TRANSPARENT
-            && socket_x >= -3 && socket_x <= 3) {
-            uint16_t metal = socket_x == -3 || socket_x == 3 || socket_y >= 11
-                ? 0x1106 : socket_y == 4 || socket_y == 7 ? 0x2949 : 0x4b4c;
-            pixels[x] = brain->sleeping ? shade(metal, 65) : metal;
-        }
-        uint16_t hud = hud_pixel(x, y, vitality, mood, wave_phase, activity, brain->sleeping);
+        pixels[x] = pixel;
+        uint16_t hud = hud_pixel(x, y, vitality, mood, wave_phase, activity,
+                                 brain->sleeping, zzz_shift);
         if (hud != BRAIN_TRANSPARENT) {
             pixels[x] = hud;
         }
@@ -419,9 +340,9 @@ void brain_scanline(const Brain *brain, uint32_t now_ms, unsigned row,
             pixels[x] = shade(pixels[x], brightness);
         }
     }
-    // Near bubbles cross in front of the brain; the earlier pass remains behind it.
+    // Ambient nutrient bubbles rise in front of the scene.
     for (int i = 0; i < 3; ++i) {
-        unsigned cycle = (animation + 1200 + (unsigned)i * 1327) % (4530 + i * 370);
+        uint32_t cycle = (animation + 1200 + (unsigned)i * 1327) % (4530 + i * 370);
         int bubble_y = 124 - (int)(cycle / (39 + i * 4));
         int drift = (breath_at(animation + 850 + (unsigned)i * 630) - 50) / 9;
         if (bubble_y > 27) {
@@ -430,7 +351,7 @@ void brain_scanline(const Brain *brain, uint32_t now_ms, unsigned row,
                         brightness * opacity / 100);
         }
     }
-
+    // Feeding sends a cluster of bubbles up across the whole scene.
     uint32_t fed_ago = now_ms - brain->fed_ms;
     if (!brain->reduced_motion && brain->feed_count && fed_ago < 2050) {
         for (int i = 0; i < 24; ++i) {
