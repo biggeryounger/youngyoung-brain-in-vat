@@ -5,6 +5,7 @@
 
 #define BRAIN_WIDTH 160
 #define BRAIN_HEIGHT 128
+#define BRAIN_SQUARE_SIZE 120 /* Logical pixels, doubled on the 240px panel. */
 #define BRAIN_TRANSPARENT 0xf81f /* Reserved RGB565 color key. */
 
 typedef enum {
@@ -30,6 +31,7 @@ typedef struct {
     uint16_t activity_from;
     uint16_t activity_target;
     uint8_t sleeping;
+    uint8_t quota_opacity;
 } Brain;
 
 const char *brain_state_name(BrainState state);
@@ -37,6 +39,9 @@ void brain_set_state(Brain *brain, BrainState state, uint32_t now_ms);
 void brain_tick(Brain *brain, uint32_t now_ms);
 void brain_scanline(const Brain *brain, uint32_t now_ms, unsigned y,
                     uint16_t pixels[BRAIN_WIDTH]);
+
+void brain_square_scanline(const Brain *brain, uint32_t now_ms, unsigned y,
+                           uint16_t pixels[BRAIN_SQUARE_SIZE]);
 
 typedef enum { BRAIN_NO_ACTION, BRAIN_FEED, BRAIN_OPEN_CODEX } BrainAction;
 typedef enum { BRAIN_BUTTON_TICK, BRAIN_BUTTON_DOWN, BRAIN_BUTTON_UP, BRAIN_BUTTON_CANCEL } BrainButtonEvent;
