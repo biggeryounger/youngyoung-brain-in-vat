@@ -28,7 +28,7 @@
   <p id="gestures">单击投喂 · 双击查看额度 · 长按松开取消</p>
   <p id="status" role="status">等待画面…</p>
   <p>双击画面查看活力和心情，额度变化时自动显示。</p>
-  <label>测试状态
+  <label id="test-state">测试状态
     <select id="state">
       <option value="0">待机</option>
       <option value="1">思考</option>
@@ -99,6 +99,7 @@
   window.addEventListener('blur', () => release(held, true));
 
   const view = crypto.randomUUID();
+  let live = false;
   let previousQuota = null;
   let shownAt = -Infinity;
   screen.addEventListener('dblclick', () => { shownAt = performance.now(); });
@@ -110,8 +111,9 @@
   }
 
   async function refresh() {
+    let retryDelay = 0;
     try {
-      const response = await fetch('/frame/' + state.value + '?view=' + view + '&alpha=' + opacity() + '&button=' + (events.shift() || 0), {cache: 'no-store'});
+      const response = await fetch('/frame/' + (live ? 'live' : state.value) + '?view=' + view + '&alpha=' + opacity() + '&button=' + (events.shift() || 0), {cache: 'no-store'});
       if (!response.ok) throw new Error();
       const action = response.headers.get('X-Button-Action');
       if (action === 'feed') feedback.value = '本次投喂 ' + (++feeds) + ' 次';
@@ -123,28 +125,47 @@
       if (pixels.byteLength !== image.data.length / 2) throw new Error();
       for (let i = 0; i < pixels.byteLength / 2; i++) {
         const pixel = pixels.getUint16(i * 2, true);
-        image.data.set(pixel === 0xf81f
-          ? [0, 0, 0, 255]
-          : [(pixel >> 11) * 8, ((pixel >> 5) & 63) * 4, (pixel & 31) * 8, 255], i * 4);
+        const offset = i * 4;
+        const color = pixel === 0xf81f ? 0 : pixel;
+        image.data[offset] = (color >> 11) * 8;
+        image.data[offset + 1] = ((color >> 5) & 63) * 4;
+        image.data[offset + 2] = (color & 31) * 8;
+        image.data[offset + 3] = 255;
       }
       sourceContext.putImageData(image, 0, 0);
       display.fillStyle = '#000000';
       display.fillRect(0, 0, 240, 240);
       display.drawImage(source, 0, 0, 240, 240);
-      status.textContent = response.headers.get('X-Frame-Source') === 'esp32'
+      let message = response.headers.get('X-Frame-Source') === 'esp32'
         ? '正在显示 ESP32 实机画面'
-        : '电脑渲染';
+        : live ? 'USB 未连接 · 电脑显示断开画面' : '电脑渲染';
+      if (live) {
+        const names = ['idle', 'thinking', 'running', 'waiting', 'approval', 'success', 'error', 'disconnected'];
+        const label = state.options[names.indexOf(response.headers.get('X-Codex-State'))];
+        if (label) message += ' · Codex ' + label.textContent;
+      }
       const origin = response.headers.get('X-Quota-Source');
-      if (origin === 'cached') status.textContent += ' · 额度缓存';
-      if (origin === 'unavailable') status.textContent += ' · 额度不可用';
+      if (origin === 'cached') message += ' · 额度缓存';
+      if (origin === 'unavailable') message += ' · 额度不可用';
+      if (status.textContent !== message) status.textContent = message;
     } catch {
-      display.clearRect(0, 0, 240, 240);
-      status.textContent = '未收到 ESP32 画面，等待 USB 连接…';
-    } finally {
-      setTimeout(refresh, 40);
+      status.textContent = '预览暂不可用，正在重试…';
+      retryDelay = 250;
+    }
+    if (retryDelay) {
+      setTimeout(() => requestAnimationFrame(refresh), retryDelay);
+    } else {
+      requestAnimationFrame(refresh);
     }
   }
 
-  refresh();
+  fetch('/mode', {cache: 'no-store'})
+    .then(response => response.json())
+    .then(mode => {
+      live = mode.live;
+      document.querySelector('#test-state').hidden = live;
+      requestAnimationFrame(refresh);
+    })
+    .catch(() => { status.textContent = '无法读取桥接模式，请刷新页面。'; });
 </script>
 </html>
