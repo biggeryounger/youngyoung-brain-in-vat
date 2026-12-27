@@ -100,7 +100,7 @@ class Brain(ctypes.Structure):
                 ('connection_target', ctypes.c_uint16), ('connection_ms', ctypes.c_uint32),
                 ('wave_phase', ctypes.c_uint32), ('activity_ms', ctypes.c_uint32),
                 ('activity_from', ctypes.c_uint16), ('activity_target', ctypes.c_uint16),
-                ('sleeping', ctypes.c_uint8)]
+                ('sleeping', ctypes.c_uint8), ('quota_opacity', ctypes.c_uint8)]
 
 
 class Button(ctypes.Structure):
@@ -130,15 +130,19 @@ class Core:
         self.lib.brain_day_phase.argtypes = [ctypes.c_uint]
         self.lib.brain_day_phase.restype = ctypes.c_uint
         self.lib.brain_scanline.restype = None
+        self.lib.brain_square_scanline.argtypes = self.lib.brain_scanline.argtypes
+        self.lib.brain_square_scanline.restype = None
         self.names = []
         while name := self.lib.brain_state_name(len(self.names)):
             self.names.append(name.decode())
 
-    def frame(self, brain, now):
-        line = (ctypes.c_uint16 * WIDTH)()
+    def frame(self, brain, now, *, square=False):
+        width, height = (120, 120) if square else (WIDTH, HEIGHT)
+        scanline = self.lib.brain_square_scanline if square else self.lib.brain_scanline
+        line = (ctypes.c_uint16 * width)()
         frame = bytearray()
-        for y in range(HEIGHT):
-            self.lib.brain_scanline(brain, now, y, line)
+        for y in range(height):
+            scanline(brain, now, y, line)
             frame.extend(bytes(line))
         return frame
 

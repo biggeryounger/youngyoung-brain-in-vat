@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>缸中之脑 · USB 屏幕模拟</title>
+<style>
+  :root { color-scheme: dark; font-family: system-ui; background: #15151a; color: #eee; }
+  main { width: min(440px, 100% - 32px); margin: 48px auto; }
+  h1 { font-size: 1.4rem; }
+  canvas { display: block; width: min(var(--size, 27.2mm), 100%); aspect-ratio: 1;
+           image-rendering: pixelated; background: #000000; touch-action: manipulation; cursor: pointer; }
+  label { display: block; margin: 1rem 0; }
+  select, input { font: inherit; }
+  input { width: 5em; }
+  #status { color: #9be9eb; }
+  button { margin-top: 16px; padding: 10px 20px; background: #35444f; color: #baffff;
+           border: 1px solid #62818a; border-radius: 22px; box-shadow: 0 4px #202b33;
+           touch-action: none; user-select: none; cursor: pointer; font: inherit; }
+  button.pressed { transform: translateY(3px); background: #1d7a82; box-shadow: none; }
+  output { margin-left: 12px; color: #9be9eb; }
+</style>
+<main>
+  <h1>缸中之脑 · USB 屏幕模拟</h1>
+  <p>显示区域 27.2 × 27.2 mm · 屏幕分辨率 240 × 240</p>
+  <canvas id="screen" width="240" height="240" aria-label="双击模拟屏幕查看活力和心情"></canvas>
+  <button id="button" type="button" aria-describedby="gestures">模拟按键</button>
+  <output id="feedback"></output>
+  <p id="gestures">单击投喂 · 双击查看额度 · 长按松开取消</p>
+  <p id="status" role="status">等待画面…</p>
+  <p>双击画面查看活力和心情，额度变化时自动显示。</p>
+  <label>测试状态
+    <select id="state">
+      <option value="0">待机</option>
+      <option value="1">思考</option>
+      <option value="2">运行</option>
+      <option value="3">等待输入</option>
+      <option value="4">等待审批</option>
+      <option value="5">完成</option>
+      <option value="6">错误</option>
+      <option value="7">断开连接</option>
+    </select>
+  </label>
+  <label>显示比例 <input id="scale" type="number" min="50" max="400" value="100"> %</label>
+  <p>需要实物大小时，用直尺量画面宽度，再调整显示比例。</p>
+</main>
+<script>
+  const screen = document.querySelector('#screen');
+  const display = screen.getContext('2d');
+  const source = document.createElement('canvas');
+  source.width = 120;
+  source.height = 120;
+  const sourceContext = source.getContext('2d');
+  const image = sourceContext.createImageData(source.width, source.height);
+  const status = document.querySelector('#status');
+  const state = document.querySelector('#state');
+  const scale = document.querySelector('#scale');
+  display.imageSmoothingEnabled = false;
+  scale.addEventListener('input', () => {
+    if (scale.value && scale.validity.valid) {
+      screen.style.setProperty('--size', `${27.2 * scale.valueAsNumber / 100}mm`);
+    }
+  });
+
+  const button = document.querySelector('#button');
+  const feedback = document.querySelector('#feedback');
+  const events = [];
+  let held = null;
+  let feeds = 0;
+
+  function press(id) {
+    if (held !== null) return;
+    held = id;
+    button.classList.add('pressed');
+    events.push(1);
+  }
+
+  function release(id, cancel = false) {
+    if (held === null || held !== id) return;
+    held = null;
+    button.classList.remove('pressed');
+    events.push(cancel ? 3 : 2);
+  }
+
+  button.addEventListener('pointerdown', event => {
+    if (!event.isPrimary || event.button !== 0) return;
+    button.setPointerCapture(event.pointerId);
+    press(event.pointerId);
+  });
+  button.addEventListener('pointerup', event => release(event.pointerId));
+  button.addEventListener('lostpointercapture', event => release(event.pointerId, true));
+  button.addEventListener('keydown', event => {
+    if (event.code === 'Space' || event.code === 'Enter') {
+      event.preventDefault();
+      if (!event.repeat) press(event.code);
+    }
+  });
+  button.addEventListener('keyup', event => release(event.code));
+  button.addEventListener('blur', () => release(held, true));
+  window.addEventListener('blur', () => release(held, true));
+
+  const view = crypto.randomUUID();
+  let previousQuota = null;
+  let shownAt = -Infinity;
+  screen.addEventListener('dblclick', () => { shownAt = performance.now(); });
+
+  function opacity() {
+    const age = performance.now() - shownAt;
+    const level = Math.min(1, age / 320, (3000 - age) / 600);
+    return Math.round(255 * Math.max(0, level));
+  }
+
+  async function refresh() {
+    try {
+      const response = await fetch('/frame/' + state.value + '?view=' + view + '&alpha=' + opacity() + '&button=' + (events.shift() || 0), {cache: 'no-store'});
+      if (!response.ok) throw new Error();
+      const action = response.headers.get('X-Button-Action');
+      if (action === 'feed') feedback.value = '本次投喂 ' + (++feeds) + ' 次';
+      if (action === 'quota') shownAt = performance.now();
+      const quota = response.headers.get('X-Quota');
+      if (previousQuota !== null && quota !== previousQuota) shownAt = performance.now();
+      previousQuota = quota;
+      const pixels = new DataView(await response.arrayBuffer());
+      if (pixels.byteLength !== image.data.length / 2) throw new Error();
+      for (let i = 0; i < pixels.byteLength / 2; i++) {
+        const pixel = pixels.getUint16(i * 2, true);
+        image.data.set(pixel === 0xf81f
+          ? [0, 0, 0, 255]
+          : [(pixel >> 11) * 8, ((pixel >> 5) & 63) * 4, (pixel & 31) * 8, 255], i * 4);
+      }
+      sourceContext.putImageData(image, 0, 0);
+      display.fillStyle = '#000000';
+      display.fillRect(0, 0, 240, 240);
+      display.drawImage(source, 0, 0, 240, 240);
+      status.textContent = response.headers.get('X-Frame-Source') === 'esp32'
+        ? '正在显示 ESP32 实机画面'
+        : '电脑渲染';
+      const origin = response.headers.get('X-Quota-Source');
+      if (origin === 'cached') status.textContent += ' · 额度缓存';
+      if (origin === 'unavailable') status.textContent += ' · 额度不可用';
+    } catch {
+      display.clearRect(0, 0, 240, 240);
+      status.textContent = '未收到 ESP32 画面，等待 USB 连接…';
+    } finally {
+      setTimeout(refresh, 40);
+    }
+  }
+
+  refresh();
+</script>
+</html>

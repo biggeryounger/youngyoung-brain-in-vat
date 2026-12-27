@@ -147,6 +147,15 @@ static void meter(uint8_t *line, int y, int value, const uint16_t *icon)
     }
 }
 
+static const uint16_t *status_sprite(const Brain *brain, uint32_t t)
+{
+    static const unsigned periods[] = {340,125,80,220,150,210,150,340};
+    bool waiting = brain->state == BRAIN_WAITING || brain->state == BRAIN_APPROVAL;
+    unsigned period = brain->sleeping ? 250 : periods[brain->state];
+    const uint16_t (*frames)[64] = brain->sleeping ? vat_zzz : waiting ? vat_question : vat_eeg;
+    return frames[t / period % 8];
+}
+
 static void status_line(uint8_t *line, int y, const Brain *brain, uint32_t t)
 {
     meter(line, y-4, brain->vitality, vat_energy[0]);
@@ -158,24 +167,17 @@ static void status_line(uint8_t *line, int y, const Brain *brain, uint32_t t)
         }
         return;
     }
-    static const unsigned periods[] = {340,125,80,220,150,210,150,340};
-    bool waiting = brain->state == BRAIN_WAITING || brain->state == BRAIN_APPROVAL;
-    unsigned period = brain->sleeping ? 250 : periods[brain->state];
-    const uint16_t (*frames)[64] = brain->sleeping ? vat_zzz : waiting ? vat_question : vat_eeg;
-    const uint8_t *src = vat_rows[frames[t / period % 8][y - 31 + 18]];
+    const uint8_t *src = vat_rows[status_sprite(brain, t)[y - 31 + 18]];
     for (int x = 0; x < 56; ++x) line[102+x] = src[x*64/56];
 }
 
-void brain_scanline(const Brain *brain, uint32_t now, unsigned row,
-                    uint16_t pixels[BRAIN_WIDTH])
+static void scene_line(uint8_t scene[64], const Brain *brain, uint32_t now,
+                       uint32_t t, int y, bool square)
 {
-    uint8_t line[BRAIN_WIDTH] = {0};
-    // Fit the 64px art into the left 104px with nearest-neighbour sampling.
-    uint8_t scene[64] = {0};
-    int y = row < 12 ? -1 : ((int)row - 12) * 64 / 104;
+    static const int offsets[] = {0,-1,-2,-1,0,1,2,1};
     bool still = brain->reduced_motion;
-    uint32_t t = still ? 0 : now - brain->changed_ms;
-    if (!still) {
+    bool show_bubbles = !still && (!square || (y >= 4 && y < 60));
+    if (show_bubbles) {
         bool idle = brain->state == BRAIN_IDLE && !brain->sleeping;
         unsigned period = idle ? 4000 : 2720;
         bubble(scene, y, now % period * 128 / period, 0);
@@ -187,30 +189,129 @@ void brain_scanline(const Brain *brain, uint32_t now, unsigned row,
     bool offline = brain->state == BRAIN_DISCONNECTED;
     if (step != (offline ? 0u : 7u)) {
         blit(scene, y, vat_body[0], 0);
-        blit(scene, y, vat_connect[step], 0);
+        int first = step == 7 ? 4 : step == 6 ? 2 : 0;
+        blit(scene, square && y < first ? first : y, vat_connect[step], 0);
+        if (square && y > 59) blit(scene, 59, vat_body[0], 0);
     } else {
         unsigned frame = t / 260 % 8;
         const uint16_t (*body)[64] = offline ? vat_sleep : brain->sleeping ? vat_withered : vat_idle;
-        blit(scene, y, body[frame], 0);
+        int first = 4 + offsets[frame];
+        int last = 59 + offsets[frame];
+        int body_y = square && y > last ? last : y;
+        if (square && !offline && y < first) body_y = first;
+        blit(scene, body_y, body[frame], 0);
         if (active_state(brain->state) && !brain->sleeping) {
-            static const int offsets[] = {0,-1,-2,-1,0,1,2,1};
             unsigned speed = brain->state == BRAIN_THINKING ? 160 : 90;
             blit(scene, y, vat_signal[still ? 4 : t / speed % 8], offsets[frame]);
         }
     }
     uint32_t age = now - brain->fed_ms;
-    if (!still && brain->feed_count && age < 1120) {
+    if (show_bubbles && brain->feed_count && age < 1120) {
         for (int i = 2; i < 7; ++i) bubble(scene, y, age * 128 / 1120, i);
     }
+}
+
+static void output_line(const Brain *brain, const uint8_t *line,
+                        uint16_t *pixels, int width, uint16_t background)
+{
+    unsigned phase = brain_day_phase(brain->hour);
+    unsigned brightness = phase == 0 ? 89 : phase == 1 ? 100 : 66;
+    for (int x = 0; x < width; ++x) {
+        pixels[x] = line[x] ? shade(vat_palette[line[x]], brightness) : background;
+    }
+}
+
+void brain_scanline(const Brain *brain, uint32_t now, unsigned row,
+                    uint16_t pixels[BRAIN_WIDTH])
+{
+    uint8_t line[BRAIN_WIDTH] = {0};
+    uint8_t scene[64] = {0};
+    int y = row < 12 ? -1 : ((int)row - 12) * 64 / 104;
+    uint32_t t = brain->reduced_motion ? 0 : now - brain->changed_ms;
+    scene_line(scene, brain, now, t, y, false);
     if (y >= 0 && y < 64) {
         for (int x = 0; x < 104; ++x) line[x] = scene[x*64/104];
     }
     status_line(line, (int)row, brain, t);
-    unsigned phase = brain_day_phase(brain->hour);
-    unsigned brightness = phase == 0 ? 89 : phase == 1 ? 100 : 66;
-    for (int x = 0; x < BRAIN_WIDTH; ++x) {
-        pixels[x] = line[x] ? shade(vat_palette[line[x]], brightness) : BRAIN_TRANSPARENT;
+    output_line(brain, line, pixels, BRAIN_WIDTH, BRAIN_TRANSPARENT);
+}
+
+static void square_signal(uint8_t *line, int y, const Brain *brain, uint32_t t)
+{
+    if (y < 78 || y >= 102) return;
+    if (brain->state == BRAIN_DISCONNECTED) {
+        if (y == 90) {
+            for (int x = 23; x < 97; ++x) line[x] = 12;
+        }
+        return;
     }
+    const uint8_t *src = vat_rows[status_sprite(brain, t)[y - 78 + 20]];
+    for (int x = 0; x < 84; ++x) {
+        uint8_t pixel = src[x * 64 / 84];
+        if (!pixel) continue;
+        int distance = x > 42 ? x - 42 : 42 - x;
+        if (brain->state == BRAIN_SUCCESS) {
+            int front = (int)(t % 1450) / 22;
+            pixel = distance <= front && distance + 12 >= front ? 13 : 11;
+        } else if (brain->state == BRAIN_ERROR) {
+            unsigned phase = t % 1200;
+            pixel = phase < 140 || (phase >= 260 && phase < 400) ? 13 : 11;
+        } else if (active_state(brain->state)) {
+            int sweep = (int)(t % 960) * 84 / 960;
+            if (x >= sweep && x < sweep + 10) pixel = 13;
+        }
+        line[18+x] = pixel;
+    }
+}
+
+static uint16_t blend565(uint16_t base, uint16_t ink, unsigned opacity)
+{
+    unsigned inverse = 255 - opacity;
+    unsigned green = ((base & 0x07e0) * inverse + (ink & 0x07e0) * opacity);
+    // Divide each channel independently to avoid carries through the packed bits.
+    unsigned red = ((base >> 11) * inverse + (ink >> 11) * opacity) / 255;
+    unsigned blue = ((base & 31) * inverse + (ink & 31) * opacity) / 255;
+    return (red << 11) | ((green / 255) & 0x07e0) | blue;
+}
+
+static void quota_overlay(uint16_t *pixels, int row, const Brain *brain)
+{
+    unsigned alpha = brain->quota_opacity;
+    if (!alpha) return;
+    // Dim the scene while both readings are projected on the brain.
+    bool energy = row < 60;
+    int y = row - (energy ? 26 : 62);
+    int value = energy ? brain->vitality : brain->mood;
+    const uint16_t *icon = energy ? vat_energy[0] : vat_mood[0];
+    for (int x = 0; x < BRAIN_SQUARE_SIZE; ++x) {
+        uint16_t base = pixels[x];
+        bool mark = false;
+        if (y >= 0 && y < 32 && x >= 12 && x < 44) {
+            mark = vat_rows[icon[y*2]][(x-12)*2] == 13;
+        }
+        // Each glyph pixel covers 4 logical pixels, or 8 on the panel.
+        if (x >= 48 && x < 108 && y >= 6 && y < 26) {
+            mark = reading_pixel(value, (x-48)/4, (y-6)/4);
+        }
+        pixels[x] = mark ? blend565(base, vat_palette[13], alpha)
+                         : blend565(base, 0x0000, alpha*2/3);
+    }
+}
+
+void brain_square_scanline(const Brain *brain, uint32_t now, unsigned row,
+                           uint16_t pixels[BRAIN_SQUARE_SIZE])
+{
+    uint8_t line[BRAIN_SQUARE_SIZE] = {0};
+    uint8_t scene[64] = {0};
+    uint32_t t = brain->reduced_motion ? 0 : now - brain->changed_ms;
+    scene_line(scene, brain, now, t, ((int)row + 4) / 2, true);
+    for (int x = 0; x < BRAIN_SQUARE_SIZE; ++x) {
+        uint8_t pixel = scene[(x+4)/2];
+        if (pixel) line[x] = pixel;
+    }
+    square_signal(line, (int)row, brain, t);
+    output_line(brain, line, pixels, BRAIN_SQUARE_SIZE, 0x0000);
+    quota_overlay(pixels, (int)row, brain);
 }
 
 BrainAction brain_button(BrainButton *button, BrainButtonEvent event, uint32_t now_ms)

@@ -3,23 +3,27 @@
 <style>
 *{box-sizing:border-box}body{background:#15141c;color:#eee;font:15px system-ui;margin:5vh auto;padding:0 18px;max-width:860px}h1{font-size:24px}small,output{color:#78ffff}section{background:#25232d;border-radius:18px;padding:16px;margin:18px 0}canvas,img{width:100%;image-rendering:pixelated}button,label{background:#35444f;color:white;border:0;border-radius:8px;padding:10px;margin:3px;font:inherit;display:inline-block}button{cursor:pointer}button.active{background:#78ffff;color:#15141c}footer{color:#aaa;margin:18px 0}input{accent-color:#34c6cc}#seek{width:120px}
 
-.hud{position:absolute;left:66%;right:1%;top:3%;font:bold clamp(10px,2.1vw,18px) monospace}
-.stat{display:grid;grid-template-columns:17% 1fr 4ch;align-items:center;gap:3%;color:#78ffff;margin-bottom:1%}
-#status{display:block;width:82%;margin:2% auto 0}
-.bar{background:#15141c;border:1px solid currentColor;padding:1px;height:.75em}
-.bar i{display:block;height:100%;background:currentColor}
+#brain{display:block;width:min(100%,480px);margin:0 auto 16px;background:black;cursor:pointer}
 </style>
-<small>Brain in Glass　 /　 16 色 · v1.0</small><h1>悬空脑体　动效试映</h1>
-<section><div style="position:relative"><div class="hud">
-<div class="stat" title="活力"><img src="energy.png" alt="活力"><div class="bar"><i id="fill"></i></div><span id="energy"></span></div>
-<div class="stat" title="心情"><img src="mood.png" alt="心情"><div class="bar"><i style="width:64%"></i></div><span>64%</span></div>
-<canvas id="status" width="64" height="28"></canvas></div><canvas id="brain" width="128" height="74"></canvas></div><div id="states"></div></section>
+<small>240 × 240　·　27.2 mm 方屏</small>
+<h1>悬空脑体　动效试映</h1>
+<section>
+<canvas id="brain" width="240" height="240" aria-label="双击查看示例额度"></canvas>
+<div id="states"></div></section>
+<button id="quota">查看额度</button>
 <button id="feed">投喂</button><label><input type="checkbox" id="dry">额度耗尽</label><label><input type="checkbox" id="still">减少动态</label>
 <label>逐帧 <input type="range" min="0" max="7" value="0" id="seek"></label><button id="play">播放</button>
-<footer>示例额度　·　<output id="info"></output></footer><img src="views.png" alt="俯视、左侧视、正视、后视">
+<footer>双击画面查看示例额度　·　<output id="info"></output></footer><img src="views.png" alt="俯视、左侧视、正视、后视">
 <script src="bubbles.js"></script>
 <script>
-const $=id=>document.getElementById(id),statusCtx=$('status').getContext('2d'),ctx=$('brain').getContext('2d'),assets={}
+const $=id=>document.getElementById(id),ctx=$('brain').getContext('2d'),assets={}
+ctx.imageSmoothingEnabled=false
+ctx.setTransform(4,0,0,4,-8,-8)
+let shownAt=-Infinity
+function showQuota(){shownAt=performance.now()}
+$('brain').ondblclick=showQuota
+$('quota').onclick=showQuota
+$('dry').onchange=showQuota
 let state=0,start=0,meal=-5000,paused=false,level=7,last=0
 const titles=['待机','思考','执行','等待输入','返回 Codex 审批','完成','出错','断开连接']
 titles.forEach((t,i)=>{
@@ -34,9 +38,38 @@ $('play').onclick=()=>paused=false
 $('still').checked=matchMedia('(prefers-reduced-motion:reduce)').matches
 function bubbles(kind,t){
  for(const [sx,sy,d,x,y] of bubblePositions(kind,t)){
-  const row=Math.round(y),top=Math.max(0,-row),h=Math.min(d,64-row)-top
-  if(h>0)ctx.drawImage(assets.bubbles,sx,sy+top,d,h,Math.round(x)+5,row+top+5,d,h)
+  const row=Math.round(y),top=Math.max(0,4-row),h=Math.min(d,60-row)-top
+  if(h>0)ctx.drawImage(assets.bubbles,sx,sy+top,d,h,Math.round(x),row+top,d,h)
  }
+}
+const trace=document.createElement('canvas')
+trace.width=84
+trace.height=24
+const signal=trace.getContext('2d')
+signal.imageSmoothingEnabled=false
+function drawTrace(mode,n,t){
+ signal.clearRect(0,0,84,24)
+ signal.drawImage(assets[mode],64*n,20,64,24,0,0,84,24)
+ if(mode==='eeg'){
+  signal.globalCompositeOperation='source-atop'
+  if(state===5||state===6){
+   signal.fillStyle='#1D7A82'
+   signal.fillRect(0,0,84,24)
+  }
+  signal.fillStyle='#78FFFF'
+  if(state===5){
+   const front=Math.floor(t%1450/22)
+   signal.fillRect(42-front,0,Math.min(13,front+1),24)
+   signal.fillRect(42+front,0,-Math.min(13,front+1),24)
+  }else if(state===6){
+   const phase=t%1200
+   if(phase<140||(phase>=260&&phase<400))signal.fillRect(0,0,84,24)
+  }else if(state===1||state===2){
+   signal.fillRect(Math.floor(t%960*84/960),0,10,24)
+  }
+  signal.globalCompositeOperation='source-over'
+ }
+ ctx.drawImage(trace,11,41,42,12)
 }
 function draw(now){
  const off=state===7,dry=$('dry').checked,still=$('still').checked,target=off?0:7
@@ -44,35 +77,55 @@ function draw(now){
  else if(now-last>=90){level+=Math.sign(target-level);last=now}
  const frame=ms=>still?0:paused?+$('seek').value:Math.floor((now-start)/ms)%8
  const idx=frame(260),y=[0,-1,-2,-1,0,1,2,1][idx]
- const tile=(name,n,x=5,y=5)=>ctx.drawImage(assets[name],64*n,0,64,64,x,y,64,64)
- ctx.clearRect(0,0,128,74)
+ function tile(name,n,offset=0){
+  ctx.drawImage(assets[name],64*n,0,64,64,0,offset,64,64)
+ }
+ function extend(name,n,first,last){
+  const image=assets[name]
+  if(first>2)ctx.drawImage(image,n*64,first,64,1,0,2,64,first-2)
+  if(last<61)ctx.drawImage(image,n*64,last,64,1,0,last+1,64,61-last)
+ }
+ ctx.fillStyle='#000'
+ ctx.fillRect(2,2,60,60)
  if(!still){
-  const idle=state===0&&!dry
   const phase=period=>paused?(+$('seek').value+.5)/8:now%period/period
+  const idle=state===0&&!dry
   bubbles('ambient',phase(idle?4000:2720))
   if(idle)bubbles('second',(phase(4660)+.5)%1)
  }
  if(level!==target){
- tile('body',0);tile('connect',level)
+  tile('body',0)
+  extend('body',0,0,59)
+  tile('connect',level)
  }else{
- tile(off?'sleep':dry?'withered':'idle',idx)
- if(!dry&&[1,2].includes(state))tile('signal',still?4:frame(state===1?160:90),5,5+y)
+  const body=off?'sleep':dry?'withered':'idle'
+  tile(body,idx)
+  extend(body,idx,off?0:4+y,59+y)
+  if(!dry&&[1,2].includes(state))tile('signal',still?4:frame(state===1?160:90),y)
  }
  if(!still&&now>=meal&&now-meal<1120)bubbles('feed',(now-meal)/1120)
- $('fill').style.width=$('energy').textContent=dry?'0%':'82%'
- statusCtx.clearRect(0,0,64,28)
  if(off){
-  statusCtx.fillStyle="#78ffff"
-  statusCtx.fillRect(8,13,48,2)
+  ctx.fillStyle='#34c6cc'
+  ctx.fillRect(13.5,47,37,.5)
  }else{
   const mode=dry?'zzz':(state===3||state===4)?'question':'eeg'
   const n=frame(dry?250:[340,125,80,220,150,210,150,340][state])
-  statusCtx.drawImage(assets[mode],64*n,18,64,28,0,0,64,28)
+  drawTrace(mode,n,still?0:paused?idx*260:now-start)
+ }
+ const age=now-shownAt
+ if(age<3000){
+  const alpha=still?1:Math.min(1,age/320,(3000-age)/600)
+  ctx.fillStyle='#000'
+  ctx.globalAlpha=alpha*5/6
+  ctx.fillRect(2,2,60,60)
+  ctx.globalAlpha=alpha
+  tile(dry?'quota_empty':'quota',0)
+  ctx.globalAlpha=1
  }
  $('info').textContent=titles[state]+(dry?' · 额度归零':'')+(paused?' · '+$('seek').value+'/7':'')
  requestAnimationFrame(draw)
 }
-Promise.all('bubbles idle sleep withered signal eeg zzz question connect body'.split(' ').map(name=>{
- const im=assets[name]=new Image();im.src=name==='bubbles'?'bubbles.png':name==='body'?'brain_side_body.png':name+'_8f.png';return im.decode()
+Promise.all('quota quota_empty bubbles idle sleep withered signal eeg zzz question connect body'.split(' ').map(name=>{
+ const im=assets[name]=new Image();im.src=['quota','quota_empty','bubbles'].includes(name)?name+'.png':name==='body'?'brain_side_body.png':name+'_8f.png';return im.decode()
 })).then(()=>requestAnimationFrame(draw))
 </script></html>
