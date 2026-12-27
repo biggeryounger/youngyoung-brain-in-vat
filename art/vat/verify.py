@@ -32,3 +32,19 @@ assert Image.alpha_composite(read('brain_side_body.png'), read('frames/connect/0
 assert not read('frames/connect/00.png').getbbox()
 assert not read('frames/feed/07.png').getbbox()
 print('OK: 10 stills, 80 frames, 10 sheets, palette, alpha, connection and feed endpoints')
+
+for name in ('quota', 'quota_empty'):
+    assert read(name + '.png').getbbox()
+overview = Image.open(root / 'states.png')
+assert overview.size == (960, 480)
+for index, name in enumerate('idle thinking running waiting approval success error disconnected'.split()):
+    strip = Image.open(root / 'square' / (name + '_8f.png'))
+    assert strip.size == (1920, 240)
+    x, y = index % 4 * 240, index // 4 * 240
+    assert overview.crop((x, y, x+240, y+240)).tobytes() == strip.crop((0, 0, 240, 240)).tobytes()
+    for frame in range(8):
+        left = frame * 240
+        assert strip.getpixel((left, 0)) == (0, 0, 0)
+        assert strip.getpixel((left+192, 239)) != (0, 0, 0)
+        assert bool(strip.crop((left, 0, left+240, 1)).getbbox()) == (name != 'disconnected')
+print('OK: square overview, 64 display samples and two quota masks')

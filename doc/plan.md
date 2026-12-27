@@ -115,6 +115,8 @@
 
 - **验收结果**：用户确认纯黑方屏设计并要求上库，验收版本 `d458660`。macOS 下通过[方屏十二场景](square-runtime.png)、模拟按键、原桌面快照、素材检查和 PlatformIO 编译。烧录与 USB 回传留待 H00a。
 
+- **素材同步**：更新[方屏试映](../art/vat/index.html)、[八态总览](../art/vat/states.png)、两张额度蒙版和八组方屏回放。执行 `python3 art/vat/verify.py` 校验尺寸、源图颜色、回放首帧与管线位置。
+
 ### H00a · 烧录并验证 USB 实机回传
 
 - **状态**：`not start`
